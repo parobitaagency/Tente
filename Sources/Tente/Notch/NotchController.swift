@@ -56,6 +56,7 @@ final class ScreenIsland {
     init(screen: NSScreen) {
         self.screen = screen
         measureNotch()
+        model.loadWallpaper(for: screen)
         buildPanel()
     }
 
@@ -205,7 +206,10 @@ final class NotchController {
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateFullscreen() }
+                MainActor.assumeIsolated {
+                    self?.updateFullscreen()
+                    self?.islands.forEach { $0.model.loadWallpaper(for: $0.screen) }
+                }
             }
         }
         Prefs.shared.didChange

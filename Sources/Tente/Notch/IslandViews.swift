@@ -55,15 +55,14 @@ struct IslandRootView: View {
         let strength = prefs.glassIntensity
         return ZStack {
             shape.fill(Color.black).opacity(glass ? 0 : 1)
-            // Clear glass; intensity sets how much of it shows and how dark.
-            Color.clear
-                .glassEffect(.clear.tint(.black.opacity(0.22 * strength)), in: shape)
-                .opacity(glass ? 0.35 + 0.65 * strength : 0)
-            // Dark around the notch, fading out, like Canopy.
+            // Lens glass with a rainbow rim; intensity sets how strongly it bends.
+            LiquidGlassLayer(shape: shape, model: model, strength: strength)
+                .opacity(glass ? 1 : 0)
+            // Black only right around the notch, fading out quickly, like Canopy.
             LinearGradient(stops: [.init(color: .black, location: 0),
-                                   .init(color: .black.opacity(0.75), location: 0.22),
-                                   .init(color: .black.opacity(0.15), location: 0.55),
-                                   .init(color: .clear, location: 0.8)],
+                                   .init(color: .black.opacity(0.8), location: 0.13),
+                                   .init(color: .black.opacity(0.3), location: 0.27),
+                                   .init(color: .clear, location: 0.42)],
                            startPoint: .top, endPoint: .bottom)
                 .clipShape(shape)
                 .opacity(glass ? 1 : 0)
