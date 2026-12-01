@@ -121,20 +121,28 @@ struct Visualizer: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: playing ? 0.16 : 3600)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(0..<bars, id: \.self) { i in
-                    let phase = sin(t * (3.1 + Double(i) * 0.9) + Double(i) * 1.7) * 0.5 + 0.5
-                    let wobble = sin(t * 7.3 + Double(i) * 2.3) * 0.5 + 0.5
-                    let level = playing ? 0.25 + 0.75 * (phase * 0.7 + wobble * 0.3) : 0.18
-                    Capsule()
-                        .fill(color)
-                        .frame(width: 3, height: max(3, height * level))
-                }
-            }
-            .frame(height: height)
-            .animation(.easeInOut(duration: 0.16), value: t)
+            barStack(at: context.date.timeIntervalSinceReferenceDate)
         }
+    }
+
+    private func level(_ i: Int, _ t: Double) -> CGFloat {
+        guard playing else { return 0.18 }
+        let n = Double(i)
+        let phase: Double = sin(t * (3.1 + n * 0.9) + n * 1.7) * 0.5 + 0.5
+        let wobble: Double = sin(t * 7.3 + n * 2.3) * 0.5 + 0.5
+        return CGFloat(0.25 + 0.75 * (phase * 0.7 + wobble * 0.3))
+    }
+
+    private func barStack(at t: Double) -> some View {
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(0..<bars, id: \.self) { i in
+                Capsule()
+                    .fill(color)
+                    .frame(width: 3, height: max(3, height * level(i, t)))
+            }
+        }
+        .frame(height: height)
+        .animation(.easeInOut(duration: 0.16), value: t)
     }
 }
 
