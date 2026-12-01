@@ -71,6 +71,20 @@ CABackdropLayer  windowServerAware=1, filters=[glassBackground]
 
 **Kalan:** Gerçek çentikte açık renkli arka plan önünde Burak'ın göz kontrolü. Açılış animasyonunda efektin ilk karede olduğunu gözle doğrula.
 
+## Kilit ekranı Full Art: ÇALIŞIYOR (2 Ara 2026)
+- **Ölçüm** (her space seviyesinde renkli şerit açan deneme uygulamasıyla): Kilit ekranı opak, duvar kağıdını, saati ve parola alanını tek katmanda çiziyor. Seviye ≤300 ve normal pencereler kilitliyken hiç görünmüyor. 350 ve 400 görünüyor ama **saatin ve parola alanının üstünde** kalıyor. Yani kapağı sistem saatinin altına koymanın yolu yok.
+- **Çözüm (Canopy gibi):** Tam ekran kapak penceresi (bulanıklık 3) sistem saatini örtüyor. `LockClock` aynı yere kendi tarih ve saatini çiziyor: tarih %10,7'de 26 pt, saat %18,6'da 130 pt, kapak rengine boyalı, dakikada bir güncelleniyor. Avatar ve parola alanı altta kalıyor, Touch ID ve parola yazmak çalışıyor.
+- Ayar: Ayarlar ▸ Lock Screen ▸ Full Art (`fullArt`, varsayılan kapalı). Burak'ın Mac'inde açıldı.
+- **Sadece hareketli kapakta:** Canopy gibi, Full Art sadece Apple Music'in hareketli kapağı (motion artwork) olan albümlerde açılıyor. Düz kapak tam ekranda bozuk görünüyordu. Kapak `Media/MotionArtwork.swift`'ten geliyor:
+  - iTunes Search API → albüm id → `music.apple.com/<mağaza>/album/<id>` sayfasındaki `motionDetailSquare` → `video` (HLS `.m3u8`). Hesap ya da token gerekmiyor.
+  - Albüm başına bir kez aranıyor ve önbelleğe alınıyor. Önce yerel mağaza, sonra `us`.
+  - AVPlayer sadece kilitliyken ve Full Art açıkken çalışıyor: sessiz, döngüde, en fazla 2048 px. Aynı oynatıcı büyük kapakta ve tam ekran arka planda.
+  - Örnekler: Yeat – AftërLyfe ve Silk Sonic'te var, Robin S. – Show Me Love'da yok.
+- **Tıklama:** Büyük kapağa ya da arka plana tıklayınca normal kilit ekranı gelir. Karttaki küçük kapağa tıklayınca Full Art geri gelir. Sadece gerçek bir tıklama sayılır (basıp aynı yerde bırakma).
+- **Kart kilitliyken yeniden oluşturulmaz,** sadece yeri animasyonla değişir. İki cam kartın üst üste solması beyaz-mor bozulma yapıyordu.
+- **SwiftUI `clipShape` ve `.shadow` AppKit görünümünde (AVPlayerLayer) güvenilmez:** Köşeyi katmanın kendisi yuvarlamalı. Gölge pencereden taşınca kare bir çerçeve olarak kesiliyor.
+- Kilitliyken ekran görüntüsü TenteShot ile alınabiliyor: kilitlenmeyi `com.apple.screenIsLocked` bildirimiyle bekleyen küçük bir izleyici, 4 sn sonra TenteShot'ı çalıştırıyor.
+
 ## Diğer bekleyenler
-- Kilit ekranı widget satırının konumu (`LockScreen.swift`, saat altı, ekranın %26'sı) sadece tahmin, gerçek Mac'te kontrol et.
+- Kilit ekranı widget satırının konumu (`LockScreen.swift`, saat altı, ekranın %26'sı) gerçek kilit ekranında henüz kontrol edilmedi.
 - Galaxy Buds2 pil okuma gerçek cihazda test edilmedi.

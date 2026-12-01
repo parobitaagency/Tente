@@ -60,6 +60,8 @@ final class Prefs: ObservableObject {
     var lockWidgets: Bool { get { value("lockWidgets", true) } set { store("lockWidgets", newValue) } }
     /// The artwork fills the lock screen behind the card.
     var fullArt: Bool { get { value("fullArt", false) } set { store("fullArt", newValue) } }
+    /// Full Art plays Apple Music's animated cover when the album has one.
+    var motionArt: Bool { get { value("motionArt", true) } set { store("motionArt", newValue) } }
     var keepAwake: Bool { get { value("keepAwake", false) } set { store("keepAwake", newValue) } }
     var lockLyrics: Bool { get { value("lockLyrics", true) } set { store("lockLyrics", newValue) } }
     /// Lyrics timing nudge in milliseconds.

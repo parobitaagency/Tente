@@ -326,6 +326,12 @@ private struct LockScreenPage: View {
             }
             ToggleRow(title: "Widgets", isOn: $prefs.lockWidgets)
             ToggleRow(title: "Full Art", isOn: $prefs.fullArt)
+            if prefs.fullArt {
+                ToggleRow(title: "Animated Covers", isOn: $prefs.motionArt)
+            }
+        }
+        if prefs.fullArt {
+            Footnote("Animated covers come from Apple Music when the album has one. Click the cover or the background to go back to the normal lock screen.")
         }
         Card { ToggleRow(title: "Keep Awake", isOn: $prefs.keepAwake) }
         Footnote("Keeps the display on while the Mac is locked and music is playing.")

@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NowPlaying.shared.start()
         notch.start()
         LockScreenPlayer.shared.start()
+        MotionArtwork.shared.start()
         Lyrics.shared.start()
         BatteryMonitor.shared.start()
         SensoryMonitor.shared.start()
