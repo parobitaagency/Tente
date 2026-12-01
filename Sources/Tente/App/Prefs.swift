@@ -2,41 +2,6 @@ import AppKit
 import Combine
 import ServiceManagement
 
-/// A UserDefaults-backed preference that also tells `Prefs` it changed, so
-/// SwiftUI views and Combine subscribers update.
-@propertyWrapper
-struct Pref<Value> {
-    let key: String
-    let defaultValue: Value
-
-    init(wrappedValue: Value, _ key: String) {
-        self.key = key
-        defaultValue = wrappedValue
-    }
-
-    static subscript(
-        _enclosingInstance prefs: Prefs,
-        wrapped _: ReferenceWritableKeyPath<Prefs, Value>,
-        storage: ReferenceWritableKeyPath<Prefs, Pref<Value>>
-    ) -> Value {
-        get {
-            let pref = prefs[keyPath: storage]
-            return (UserDefaults.standard.object(forKey: pref.key) as? Value) ?? pref.defaultValue
-        }
-        set {
-            prefs.objectWillChange.send()
-            UserDefaults.standard.set(newValue, forKey: prefs[keyPath: storage].key)
-            DispatchQueue.main.async { prefs.didChange.send() }
-        }
-    }
-
-    @available(*, unavailable, message: "Pref only works inside Prefs")
-    var wrappedValue: Value {
-        get { fatalError() }
-        set { fatalError() }
-    }
-}
-
 /// Everything the person can change.
 final class Prefs: ObservableObject {
     static let shared = Prefs()
@@ -44,91 +9,101 @@ final class Prefs: ObservableObject {
     let didChange = PassthroughSubject<Void, Never>()
 
     // MARK: General
-    @Pref("showMenuBarIcon") var showMenuBarIcon = true
-    @Pref("expandOnHover") var expandOnHover = true
-    @Pref("haptics") var haptics = true
-    @Pref("hideInFullscreen") var hideInFullscreen = true
-    @Pref("hideFromCapture") var hideFromCapture = false
+    var showMenuBarIcon: Bool { get { value("showMenuBarIcon", true) } set { store("showMenuBarIcon", newValue) } }
+    var expandOnHover: Bool { get { value("expandOnHover", true) } set { store("expandOnHover", newValue) } }
+    var haptics: Bool { get { value("haptics", true) } set { store("haptics", newValue) } }
+    var hideInFullscreen: Bool { get { value("hideInFullscreen", true) } set { store("hideInFullscreen", newValue) } }
+    var hideFromCapture: Bool { get { value("hideFromCapture", false) } set { store("hideFromCapture", newValue) } }
     /// "notch" (built-in display only) or "all".
-    @Pref("screens") var screens = "notch"
-    @Pref("simulateNotch") var simulateNotch = true
-    @Pref("notchWidthAdjust") var notchWidthAdjust = 0.0
-    @Pref("notchHeightAdjust") var notchHeightAdjust = 0.0
-    @Pref("swipePages") var swipePages = true
+    var screens: String { get { value("screens", "notch") } set { store("screens", newValue) } }
+    var simulateNotch: Bool { get { value("simulateNotch", true) } set { store("simulateNotch", newValue) } }
+    var notchWidthAdjust: Double { get { value("notchWidthAdjust", 0.0) } set { store("notchWidthAdjust", newValue) } }
+    var notchHeightAdjust: Double { get { value("notchHeightAdjust", 0.0) } set { store("notchHeightAdjust", newValue) } }
+    var swipePages: Bool { get { value("swipePages", true) } set { store("swipePages", newValue) } }
 
     // MARK: Media
-    @Pref("mediaPlayer") var mediaPlayer = true
+    var mediaPlayer: Bool { get { value("mediaPlayer", true) } set { store("mediaPlayer", newValue) } }
     /// "auto", "spotify" or "music".
-    @Pref("mediaSource") var mediaSource = "auto"
+    var mediaSource: String { get { value("mediaSource", "auto") } set { store("mediaSource", newValue) } }
     /// "heart", "shuffle", "repeat" or "none".
-    @Pref("leftButton") var leftButton = "heart"
+    var leftButton: String { get { value("leftButton", "heart") } set { store("leftButton", newValue) } }
     /// "instant", "delay" or "never".
-    @Pref("collapseOnPause") var collapseOnPause = "delay"
-    @Pref("matchSongColor") var matchSongColor = true
+    var collapseOnPause: String { get { value("collapseOnPause", "delay") } set { store("collapseOnPause", newValue) } }
+    var matchSongColor: Bool { get { value("matchSongColor", true) } set { store("matchSongColor", newValue) } }
     /// "black" or "glass".
-    @Pref("playerStyle") var playerStyle = "black"
-    @Pref("notchLyrics") var notchLyrics = true
-    @Pref("visualizer") var visualizer = true
+    var playerStyle: String { get { value("playerStyle", "black") } set { store("playerStyle", newValue) } }
+    var notchLyrics: Bool { get { value("notchLyrics", true) } set { store("notchLyrics", newValue) } }
+    var visualizer: Bool { get { value("visualizer", true) } set { store("visualizer", newValue) } }
 
     // MARK: Lock screen
-    @Pref("lockScreen") var lockScreen = true
+    var lockScreen: Bool { get { value("lockScreen", true) } set { store("lockScreen", newValue) } }
     /// "clear" or "frosted".
-    @Pref("glassStyle") var glassStyle = "clear"
-    @Pref("glassCard") var glassCard = true
+    var glassStyle: String { get { value("glassStyle", "clear") } set { store("glassStyle", newValue) } }
+    var glassCard: Bool { get { value("glassCard", true) } set { store("glassCard", newValue) } }
     /// 0 is low on the screen, 1 high. Default 0.36.
-    @Pref("cardPosition") var cardPosition = 0.36
-    @Pref("lockWidgets") var lockWidgets = true
+    var cardPosition: Double { get { value("cardPosition", 0.36) } set { store("cardPosition", newValue) } }
+    var lockWidgets: Bool { get { value("lockWidgets", true) } set { store("lockWidgets", newValue) } }
     /// The artwork fills the lock screen behind the card.
-    @Pref("fullArt") var fullArt = false
-    @Pref("keepAwake") var keepAwake = false
-    @Pref("lockLyrics") var lockLyrics = true
+    var fullArt: Bool { get { value("fullArt", false) } set { store("fullArt", newValue) } }
+    var keepAwake: Bool { get { value("keepAwake", false) } set { store("keepAwake", newValue) } }
+    var lockLyrics: Bool { get { value("lockLyrics", true) } set { store("lockLyrics", newValue) } }
     /// Lyrics timing nudge in milliseconds.
-    @Pref("lyricsSync") var lyricsSync = 0.0
+    var lyricsSync: Double { get { value("lyricsSync", 0.0) } set { store("lyricsSync", newValue) } }
 
     // MARK: Sensory
     /// "notch" or "apple".
-    @Pref("sensoryStyle") var sensoryStyle = "notch"
-    @Pref("brightnessOverlay") var brightnessOverlay = true
-    @Pref("volumeOverlay") var volumeOverlay = true
-    @Pref("sensoryMatchColor") var sensoryMatchColor = true
+    var sensoryStyle: String { get { value("sensoryStyle", "notch") } set { store("sensoryStyle", newValue) } }
+    var brightnessOverlay: Bool { get { value("brightnessOverlay", true) } set { store("brightnessOverlay", newValue) } }
+    var volumeOverlay: Bool { get { value("volumeOverlay", true) } set { store("volumeOverlay", newValue) } }
+    var sensoryMatchColor: Bool { get { value("sensoryMatchColor", true) } set { store("sensoryMatchColor", newValue) } }
     /// "icon" or "name".
-    @Pref("labelStyle") var labelStyle = "icon"
-    @Pref("sensoryDuration") var sensoryDuration = 3.0
+    var labelStyle: String { get { value("labelStyle", "icon") } set { store("labelStyle", newValue) } }
+    var sensoryDuration: Double { get { value("sensoryDuration", 3.0) } set { store("sensoryDuration", newValue) } }
 
     // MARK: Battery
-    @Pref("chargerOverlay") var chargerOverlay = true
+    var chargerOverlay: Bool { get { value("chargerOverlay", true) } set { store("chargerOverlay", newValue) } }
     /// "26" (bolt) or "27" (filled green bar).
-    @Pref("batteryStyle") var batteryStyle = "27"
-    @Pref("batteryDuration") var batteryDuration = 5.0
+    var batteryStyle: String { get { value("batteryStyle", "27") } set { store("batteryStyle", newValue) } }
+    var batteryDuration: Double { get { value("batteryDuration", 5.0) } set { store("batteryDuration", newValue) } }
 
     // MARK: Focus
-    @Pref("focusOverlay") var focusOverlay = true
-    @Pref("focusOnLockScreen") var focusOnLockScreen = true
+    var focusOverlay: Bool { get { value("focusOverlay", true) } set { store("focusOverlay", newValue) } }
+    var focusOnLockScreen: Bool { get { value("focusOnLockScreen", true) } set { store("focusOnLockScreen", newValue) } }
     /// While a Focus is on, overlays switched off here stay hidden.
-    @Pref("focusAllowsSensory") var focusAllowsSensory = true
-    @Pref("focusAllowsBattery") var focusAllowsBattery = true
-    @Pref("focusAllowsAccessories") var focusAllowsAccessories = true
+    var focusAllowsSensory: Bool { get { value("focusAllowsSensory", true) } set { store("focusAllowsSensory", newValue) } }
+    var focusAllowsBattery: Bool { get { value("focusAllowsBattery", true) } set { store("focusAllowsBattery", newValue) } }
+    var focusAllowsAccessories: Bool { get { value("focusAllowsAccessories", true) } set { store("focusAllowsAccessories", newValue) } }
 
     // MARK: Weather
-    @Pref("weather") var weather = true
+    var weather: Bool { get { value("weather", true) } set { store("weather", newValue) } }
     /// "c" or "f".
-    @Pref("weatherUnit") var weatherUnit = "c"
-    @Pref("weatherAltLayout") var weatherAltLayout = false
+    var weatherUnit: String { get { value("weatherUnit", "c") } set { store("weatherUnit", newValue) } }
+    var weatherAltLayout: Bool { get { value("weatherAltLayout", false) } set { store("weatherAltLayout", newValue) } }
     /// Used when location is off. Empty means "use location".
-    @Pref("weatherCity") var weatherCity = ""
+    var weatherCity: String { get { value("weatherCity", "") } set { store("weatherCity", newValue) } }
 
     // MARK: Accessories
-    @Pref("accessoryConnect") var accessoryConnect = true
-    @Pref("outputChange") var outputChange = true
-    @Pref("listeningMode") var listeningMode = true
-    @Pref("accessoryDuration") var accessoryDuration = 4.0
+    var accessoryConnect: Bool { get { value("accessoryConnect", true) } set { store("accessoryConnect", newValue) } }
+    var outputChange: Bool { get { value("outputChange", true) } set { store("outputChange", newValue) } }
+    var listeningMode: Bool { get { value("listeningMode", true) } set { store("listeningMode", newValue) } }
+    var accessoryDuration: Double { get { value("accessoryDuration", 4.0) } set { store("accessoryDuration", newValue) } }
     /// "single" (one bud) or "pair".
-    @Pref("accessoryStyle") var accessoryStyle = "pair"
-    @Pref("glyphInPlayer") var glyphInPlayer = true
+    var accessoryStyle: String { get { value("accessoryStyle", "pair") } set { store("accessoryStyle", newValue) } }
+    var glyphInPlayer: Bool { get { value("glyphInPlayer", true) } set { store("glyphInPlayer", newValue) } }
     /// Galaxy Buds colour for the drawing: "graphite", "white", "olive", "lavender".
-    @Pref("budsColor") var budsColor = "graphite"
+    var budsColor: String { get { value("budsColor", "graphite") } set { store("budsColor", newValue) } }
 
     private init() {}
+
+    private func value<T>(_ key: String, _ fallback: T) -> T {
+        (UserDefaults.standard.object(forKey: key) as? T) ?? fallback
+    }
+
+    private func store(_ key: String, _ newValue: some Any) {
+        objectWillChange.send()
+        UserDefaults.standard.set(newValue, forKey: key)
+        DispatchQueue.main.async { self.didChange.send() }
+    }
 
     var launchesAtLogin: Bool {
         get { SMAppService.mainApp.status == .enabled }
