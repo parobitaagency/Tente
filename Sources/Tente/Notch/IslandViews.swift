@@ -52,11 +52,12 @@ struct IslandRootView: View {
     private func background(shape: IslandShape, mode: IslandMode) -> some View {
         let glass = mode == .expanded && prefs.playerStyle == "glass" && model.page != .welcome
         let tinted = mode == .expanded && model.page == .player && prefs.matchSongColor && music.hasAnyTrack && !glass
-        let strength = prefs.glassIntensity
         return ZStack {
             shape.fill(Color.black).opacity(glass ? 0 : 1)
-            // Lens glass with a rainbow rim; intensity sets how strongly it bends.
-            LiquidGlassLayer(shape: shape, model: model, strength: strength)
+            // Apple's Liquid Glass; GlassTuner makes it sample what is really
+            // behind the island and turns the frost down, refraction up.
+            Color.clear
+                .glassEffect(.clear, in: shape)
                 .opacity(glass ? 1 : 0)
             // Black only right around the notch, fading out quickly, like Canopy.
             LinearGradient(stops: [.init(color: .black, location: 0),

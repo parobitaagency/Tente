@@ -175,6 +175,12 @@ final class LockScreenPlayer {
     private func present(_ window: LockPanel) {
         window.orderFrontRegardless()
         SkyLight.add(window)
+        // Same clear, refracting glass as the island.
+        for delay in [0.05, 0.3, 0.8] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                GlassTuner.tune(window.contentView?.layer, intensity: Prefs.shared.glassIntensity)
+            }
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.35
             window.animator().alphaValue = 1

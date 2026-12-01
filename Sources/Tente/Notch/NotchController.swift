@@ -56,8 +56,8 @@ final class ScreenIsland {
     init(screen: NSScreen) {
         self.screen = screen
         measureNotch()
-        model.loadWallpaper(for: screen)
         buildPanel()
+        watchGlass()
     }
 
     func close() {
@@ -108,6 +108,34 @@ final class ScreenIsland {
 
     func applyPrefs() {
         panel.sharingType = Prefs.shared.hideFromCapture ? .none : .readOnly
+        retuneGlass()
+    }
+
+    private var glassWatch: AnyCancellable?
+    private var glassPasses: [DispatchWorkItem] = []
+
+    /// The glass layers appear (and get rebuilt) as the island opens, so
+    /// tune them a few times across the opening animation.
+    private func watchGlass() {
+        glassWatch = model.$expanded.combineLatest(model.$page)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.retuneGlass() } }
+            }
+    }
+
+    func retuneGlass() {
+        guard Prefs.shared.playerStyle == "glass" else { return }
+        glassPasses.forEach { $0.cancel() }
+        glassPasses = [0.0, 0.08, 0.2, 0.45, 0.8].map { delay in
+            let item = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    GlassTuner.tune(self.panel.contentView?.layer, intensity: Prefs.shared.glassIntensity)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+            return item
+        }
     }
 
     /// The island's rectangle on screen, a little padded.
@@ -206,10 +234,7 @@ final class NotchController {
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.updateFullscreen()
-                    self?.islands.forEach { $0.model.loadWallpaper(for: $0.screen) }
-                }
+                MainActor.assumeIsolated { self?.updateFullscreen() }
             }
         }
         Prefs.shared.didChange

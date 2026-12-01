@@ -49,10 +49,6 @@ echo -n "APPL????" > "$APP/Contents/PkgInfo"
 cp -R build/adapter/MediaRemoteAdapter.framework "$APP/Contents/Resources/"
 cp build/adapter/mediaremote-adapter.pl "$APP/Contents/Resources/"
 
-# 3. The liquid-glass shader.
-xcrun -sdk macosx metal -c Shaders/Glass.metal -o build/Glass.air
-xcrun -sdk macosx metallib build/Glass.air -o "$APP/Contents/Resources/Glass.metallib"
-
 # 4. Icon, drawn by a small script so nothing third-party is shipped.
 swift Scripts/make-icon.swift build/AppIcon.iconset
 iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"

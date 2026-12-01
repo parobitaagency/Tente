@@ -32,10 +32,6 @@ final class IslandModel: ObservableObject {
     @Published var baseNotchSize = CGSize(width: 190, height: 32)
     @Published var hasNotch = true
     @Published var fullscreenHidden = false
-    /// The desktop picture behind this island, for the liquid glass.
-    @Published var wallpaper: NSImage?
-    var wallpaperURL: URL?
-    var screenSize = CGSize(width: 1470, height: 956)
 
     /// Opening: a little bounce. Closing: none, like Boring Notch.
     static let openSpring = Animation.spring(response: 0.42, dampingFraction: 0.8)
