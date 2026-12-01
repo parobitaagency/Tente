@@ -48,6 +48,7 @@ final class ScreenIsland {
     let screen: NSScreen
     private(set) var panel: IslandPanel!
     private var leaveTask: Task<Void, Never>?
+    private var openTask: Task<Void, Never>?
 
     /// Room for the largest island and its shadow.
     static let panelSize = CGSize(width: 760, height: 340)
@@ -119,7 +120,7 @@ final class ScreenIsland {
     /// The hot zone that opens the island: the notch itself.
     private func triggerRect() -> NSRect {
         let notch = model.notchSize
-        let width = model.mode == .compact ? model.currentSize.width : notch.width
+        let width = model.mode == .idle ? notch.width : model.currentSize.width
         return NSRect(x: screen.frame.midX - width / 2 - 6, y: screen.frame.maxY - notch.height - 4,
                       width: width + 12, height: notch.height + 4)
     }
@@ -127,52 +128,50 @@ final class ScreenIsland {
     func pointerMoved(to point: NSPoint, dragging: Bool) {
         guard !model.fullscreenHidden else { return }
         let expanded = model.expanded
-        let inside = expanded ? islandRect(padding: 10).contains(point) : triggerRect().contains(point)
-        let takesClicks = inside && (expanded || model.mode != .idle || dragging)
+        let inside = expanded ? islandRect(padding: 6).contains(point) : triggerRect().contains(point)
+        let takesClicks = inside && (expanded || model.mode != .idle || dragging || !Prefs.shared.expandOnHover)
         if panel.ignoresMouseEvents == takesClicks { panel.ignoresMouseEvents = !takesClicks }
 
         if inside {
             leaveTask?.cancel()
             leaveTask = nil
-            if !model.hovering {
-                withAnimation(IslandModel.spring) { model.hovering = true }
-                if Prefs.shared.haptics {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-                }
-                if Prefs.shared.expandOnHover, !expanded {
-                    hoverOpen()
-                }
+            guard !model.hovering else { return }
+            // Swell a little and tick, then open only if the pointer stays.
+            withAnimation(IslandModel.spring) { model.hovering = true }
+            if !expanded, Prefs.shared.haptics {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+            guard !expanded, Prefs.shared.expandOnHover, OverlayCenter.shared.current == nil else { return }
+            openTask?.cancel()
+            openTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, Prefs.shared.hoverDelay)))
+                guard let self, !Task.isCancelled, self.model.hovering, !self.model.expanded else { return }
+                self.model.expand(to: self.model.hoverTarget)
             }
         } else if model.hovering, leaveTask == nil {
-            // A grace period, so a pointer skimming the edge does not fold it.
-            let delay = expanded ? 380 : 80
+            openTask?.cancel()
             leaveTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(delay))
+                try? await Task.sleep(for: .milliseconds(100))
                 guard let self, !Task.isCancelled else { return }
                 withAnimation(IslandModel.spring) { self.model.hovering = false }
                 self.model.collapse()
-                self.panel.ignoresMouseEvents = true
+                if !self.model.expanded { self.panel.ignoresMouseEvents = true }
                 self.leaveTask = nil
             }
         }
     }
 
-    /// Hovering opens whatever makes sense: the player while music shows,
-    /// otherwise weather.
-    private func hoverOpen() {
-        if model.showsMusic {
-            model.expand(to: .player)
-        } else if Prefs.shared.weather, WeatherService.shared.report != nil {
-            model.expand(to: .weather)
-        } else if !ShelfStore.shared.items.isEmpty {
-            model.expand(to: .shelf)
-        }
+    /// A click on the closed island opens it when hover-to-open is off.
+    func clicked() {
+        guard !model.expanded else { return }
+        openTask?.cancel()
+        model.expand(to: model.hoverTarget)
     }
 
-    /// A click on the compact island opens it when hover-to-open is off.
-    func clicked() {
-        if model.expanded { return }
-        if model.showsMusic { model.expand(to: .player) } else { model.expand() }
+    /// The first-launch card in the notch.
+    func showWelcome() {
+        panel.ignoresMouseEvents = false
+        model.expand(to: .welcome)
     }
 
     func dragEntered() {
@@ -242,9 +241,26 @@ final class NotchController {
         updateFullscreen()
     }
 
+    func showWelcome() {
+        islands.first?.showWelcome()
+    }
+
     /// Shows the red tuning outline on every island (Settings ▸ General).
     func setTuningOutline(_ on: Bool) {
         islands.forEach { $0.model.showTuningOutline = on }
+    }
+
+    private var outlineTask: Task<Void, Never>?
+
+    /// The outline while the size sliders move, gone 3 s later.
+    func flashTuningOutline() {
+        setTuningOutline(true)
+        outlineTask?.cancel()
+        outlineTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.setTuningOutline(false)
+        }
     }
 
     private func installMonitors() {
@@ -270,7 +286,7 @@ final class NotchController {
             dragChangeCount = NSPasteboard(name: .drag).changeCount
             dragging = false
             for island in islands where island.islandRect(padding: 0).contains(point) {
-                if event.window === island.panel, !Prefs.shared.expandOnHover { island.clicked() }
+                if event.window === island.panel, !island.model.expanded { island.clicked() }
             }
         case .leftMouseDragged:
             let pasteboard = NSPasteboard(name: .drag)

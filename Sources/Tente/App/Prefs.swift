@@ -19,6 +19,10 @@ final class Prefs: ObservableObject {
     var simulateNotch: Bool { get { value("simulateNotch", true) } set { store("simulateNotch", newValue) } }
     var notchWidthAdjust: Double { get { value("notchWidthAdjust", 0.0) } set { store("notchWidthAdjust", newValue) } }
     var notchHeightAdjust: Double { get { value("notchHeightAdjust", 0.0) } set { store("notchHeightAdjust", newValue) } }
+    /// Seconds the pointer rests on the notch before it opens.
+    var hoverDelay: Double { get { value("hoverDelay", 0.3) } set { store("hoverDelay", newValue) } }
+    /// "auto", "player", "weather", "shelf" or "last".
+    var hoverPage: String { get { value("hoverPage", "auto") } set { store("hoverPage", newValue) } }
     var swipePages: Bool { get { value("swipePages", true) } set { store("swipePages", newValue) } }
 
     // MARK: Media

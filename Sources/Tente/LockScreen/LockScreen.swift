@@ -57,12 +57,14 @@ final class LockScreenPlayer {
     static let shared = LockScreenPlayer()
 
     private var background: LockPanel?
+    private var art: LockPanel?
+    private var widgets: LockPanel?
     private var card: LockPanel?
     private(set) var isLocked = false
     private var awakeAssertion: IOPMAssertionID = 0
     private var cancellables = Set<AnyCancellable>()
 
-    static let cardSize = CGSize(width: 460, height: 250)
+    static let cardSize = CGSize(width: 340, height: 158)
 
     func start() {
         let center = DistributedNotificationCenter.default()
@@ -134,8 +136,20 @@ final class LockScreenPlayer {
             background = window
         }
 
+        // Widgets sit just under the system clock.
+        if prefs.lockWidgets {
+            let size = CGSize(width: 520, height: 34)
+            let widgetFrame = NSRect(x: frame.midX - size.width / 2, y: frame.maxY - frame.height * 0.262,
+                                     width: size.width, height: size.height)
+            let window = LockPanel(frame: widgetFrame, level: .mainMenu + 2, clickThrough: true)
+            window.contentView = NSHostingView(rootView: LockWidgets())
+            window.setFrame(widgetFrame, display: false)
+            present(window)
+            widgets = window
+        }
+
         let size = Self.cardSize
-        let position = min(max(prefs.cardPosition, 0.12), 0.7)
+        let position = prefs.fullArt ? min(prefs.cardPosition, 0.2) : min(max(prefs.cardPosition, 0.12), 0.7)
         let cardFrame = NSRect(x: frame.midX - size.width / 2, y: frame.minY + frame.height * position,
                                width: size.width, height: size.height)
         let window = LockPanel(frame: cardFrame, level: .mainMenu + 2, clickThrough: false)
@@ -143,6 +157,19 @@ final class LockScreenPlayer {
         window.setFrame(cardFrame, display: false)
         present(window)
         card = window
+
+        // Full Art: the cover, large, between the clock and the card.
+        if prefs.fullArt {
+            let top = frame.maxY - frame.height * 0.28
+            let bottom = cardFrame.maxY + 24
+            let side = min(360, max(160, top - bottom))
+            let artFrame = NSRect(x: frame.midX - side / 2, y: bottom + (top - bottom - side) / 2, width: side, height: side)
+            let artWindow = LockPanel(frame: artFrame, level: .mainMenu + 2, clickThrough: true)
+            artWindow.contentView = NSHostingView(rootView: LockArtwork())
+            artWindow.setFrame(artFrame, display: false)
+            present(artWindow)
+            art = artWindow
+        }
     }
 
     private func present(_ window: LockPanel) {
@@ -155,7 +182,7 @@ final class LockScreenPlayer {
     }
 
     private func hide(animated: Bool) {
-        for window in [background, card].compactMap({ $0 }) {
+        for window in [background, art, widgets, card].compactMap({ $0 }) {
             let finish = {
                 SkyLight.removeFromSky(window)
                 window.orderOut(nil)
@@ -171,6 +198,8 @@ final class LockScreenPlayer {
             }
         }
         background = nil
+        art = nil
+        widgets = nil
         card = nil
     }
 }
@@ -206,87 +235,112 @@ private struct LockArtBackground: View {
     }
 }
 
+/// The cover, large and rounded, for Full Art.
+private struct LockArtwork: View {
+    @ObservedObject var music = NowPlaying.shared
+
+    var body: some View {
+        GeometryReader { proxy in
+            Artwork(image: music.artwork, size: proxy.size.width, corner: 14)
+                .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+                .padding(6)
+        }
+    }
+}
+
+/// Weather, Mac battery, earbuds battery and Focus, in a line under the clock.
+private struct LockWidgets: View {
+    @ObservedObject var prefs = Prefs.shared
+    @ObservedObject var weather = WeatherService.shared
+    @ObservedObject var battery = BatteryMonitor.shared
+    @ObservedObject var focus = FocusMonitor.shared
+    @ObservedObject var accessories = AccessoryMonitor.shared
+
+    var body: some View {
+        HStack(spacing: 22) {
+            if prefs.weather, let report = weather.report {
+                item(report.symbol, WeatherService.format(report.temperature))
+            }
+            if battery.hasBattery {
+                item(battery.charging ? "bolt.fill" : "battery.75percent", "\(battery.percent)%")
+            }
+            if let buds = accessories.connected, let level = buds.headline {
+                item("headphones", "\(level)%")
+            }
+            if prefs.focusOnLockScreen, let mode = focus.active {
+                Image(systemName: mode.symbol)
+            }
+        }
+        .font(.system(size: 17, weight: .semibold, design: .rounded))
+        .foregroundStyle(.white.opacity(0.78))
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func item(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+            Text(text).monospacedDigit()
+        }
+    }
+}
+
+/// The glass player card: same layout as the notch player, smaller type.
 struct LockCard: View {
     @ObservedObject var music = NowPlaying.shared
     @ObservedObject var prefs = Prefs.shared
     @ObservedObject var lyrics = Lyrics.shared
-    @ObservedObject var weather = WeatherService.shared
-    @ObservedObject var battery = BatteryMonitor.shared
-    @ObservedObject var focus = FocusMonitor.shared
 
     var body: some View {
         let accent = prefs.matchSongColor ? music.palette.accentColor : .white
-        VStack(spacing: 10) {
-            if prefs.lockWidgets { widgets }
-            VStack(spacing: 12) {
-                HStack(spacing: 14) {
-                    Artwork(image: music.artwork, size: 60, corner: 12)
-                        .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(music.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                        Text(music.artist).font(.system(size: 14)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
+        VStack(spacing: 8) {
+            HStack(spacing: 11) {
+                if !prefs.fullArt {
+                    Artwork(image: music.artwork, size: 46, corner: 9)
+                        .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
                 }
-                if prefs.lockLyrics, !lyrics.lines.isEmpty {
-                    TimelineView(.periodic(from: .now, by: 0.4)) { context in
-                        Text(lyrics.currentLine(at: music.position(at: context.date)) ?? "♪")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(accent)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity)
-                            .contentTransition(.opacity)
+                VStack(alignment: prefs.fullArt ? .center : .leading, spacing: 1) {
+                    MarqueeText(text: music.title, font: .system(size: 13, weight: .semibold))
+                    Group {
+                        if prefs.lockLyrics, !lyrics.lines.isEmpty {
+                            TimelineView(.periodic(from: .now, by: 0.4)) { context in
+                                Text(lyrics.currentLine(at: music.position(at: context.date)) ?? music.artist)
+                                    .foregroundStyle(accent)
+                                    .contentTransition(.opacity)
+                            }
+                        } else {
+                            Text(music.artist).foregroundStyle(.white.opacity(0.65))
+                        }
                     }
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
                 }
-                ScrubBar(accent: accent)
-                ControlsRow(accent: accent, large: true)
+                .frame(maxWidth: .infinity, alignment: prefs.fullArt ? .center : .leading)
+                Visualizer(playing: music.isPlaying, color: .white.opacity(0.8), bars: 5, height: 12)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 4)
             }
-            .padding(20)
-            .background(cardBackground)
+            .frame(height: 46)
+            ScrubBar(accent: .white)
+                .font(.system(size: 9))
+            ControlsRow(accent: accent, large: false)
+                .scaleEffect(0.85)
         }
         .foregroundStyle(.white)
-        .frame(width: LockScreenPlayer.cardSize.width, height: LockScreenPlayer.cardSize.height, alignment: .bottom)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .frame(width: LockScreenPlayer.cardSize.width, height: LockScreenPlayer.cardSize.height)
+        .background(cardBackground)
         .environment(\.colorScheme, .dark)
-    }
-
-    private var widgets: some View {
-        HStack(spacing: 10) {
-            if prefs.weather, let report = weather.report {
-                pill {
-                    Image(systemName: report.symbol).symbolRenderingMode(.multicolor)
-                    Text(WeatherService.format(report.temperature))
-                }
-            }
-            if battery.hasBattery {
-                pill {
-                    BatteryIcon(percent: battery.percent, charging: battery.charging, style: prefs.batteryStyle)
-                    Text("\(battery.percent)%")
-                }
-            }
-            if prefs.focusOnLockScreen, let mode = focus.active {
-                pill {
-                    Image(systemName: mode.symbol).foregroundStyle(.indigo)
-                    Text(mode.name)
-                }
-            }
-        }
-        .font(.system(size: 13, weight: .semibold))
-    }
-
-    private func pill<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 6) { content() }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .glassEffect(.clear, in: Capsule())
     }
 
     @ViewBuilder
     private var cardBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
         if prefs.glassCard {
             if prefs.glassStyle == "frosted" {
-                Color.clear.glassEffect(.regular.tint(.black.opacity(0.2)), in: shape)
+                Color.clear.glassEffect(.regular.tint(.black.opacity(0.18)), in: shape)
             } else {
                 Color.clear.glassEffect(.clear, in: shape)
             }

@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         if !UserDefaults.standard.bool(forKey: "launchedBefore") {
             UserDefaults.standard.set(true, forKey: "launchedBefore")
-            showSettings()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.notch.showWelcome() }
         }
     }
 

@@ -195,9 +195,17 @@ private struct GeneralPage: View {
         SectionLabel("Behavior")
         Card {
             ToggleRow(title: "Expand on Hover", isOn: $prefs.expandOnHover)
+            SliderRow(title: "Hover Delay", value: $prefs.hoverDelay, range: 0...1, step: 0.05) {
+                String(format: "%.2f s", $0)
+            }
+            SegmentRow(title: "Hover Shows", options: [.init("auto", "Auto"), .init("player", "Player"),
+                                                       .init("weather", "Weather"), .init("shelf", "Shelf"),
+                                                       .init("last", "Last")],
+                       selection: $prefs.hoverPage)
             ToggleRow(title: "Haptic Touch", isOn: $prefs.haptics)
             ToggleRow(title: "Swipe Between Pages", isOn: $prefs.swipePages)
         }
+        Footnote("Auto opens the player whenever there is a song — playing or last played — otherwise the shelf or weather. Last reopens the page you left it on.")
         Footnote("Swipe left across the open island to flip between the player, the weather page and the shelf.")
         SectionLabel("Visibility")
         Card {
@@ -213,8 +221,8 @@ private struct GeneralPage: View {
             SliderRow(title: "Height", value: $prefs.notchHeightAdjust, range: -8...8) { "\($0 > 0 ? "+" : "")\(Int($0)) pt" }
         }
         Footnote("Nudge the pill's size until the red outline matches your physical notch exactly.")
-            .onAppear { AppDelegate.shared?.notch.setTuningOutline(true) }
-            .onDisappear { AppDelegate.shared?.notch.setTuningOutline(false) }
+            .onChange(of: prefs.notchWidthAdjust) { _, _ in AppDelegate.shared?.notch.flashTuningOutline() }
+            .onChange(of: prefs.notchHeightAdjust) { _, _ in AppDelegate.shared?.notch.flashTuningOutline() }
         Card {
             Row(title: "Reset All Settings") {
                 Button("Reset…") { confirmReset = true }

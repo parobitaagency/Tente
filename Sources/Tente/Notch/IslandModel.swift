@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 
 enum IslandPage: String, CaseIterable {
-    case player, weather, shelf
+    case player, weather, shelf, welcome
 }
 
 enum IslandMode: Equatable {
@@ -13,7 +13,7 @@ enum IslandMode: Equatable {
     case compact
     /// A short-lived overlay.
     case overlay
-    /// The full island: player, weather or shelf.
+    /// The full island: player, weather, shelf or the welcome card.
     case expanded
 }
 
@@ -24,7 +24,7 @@ final class IslandModel: ObservableObject {
     @Published var hovering = false
     @Published var page: IslandPage = .player
     @Published var dragActive = false
-    /// The player folded away after a pause.
+    /// The live player folded away after a pause.
     @Published var musicHidden = false
     @Published var showTuningOutline = false
 
@@ -33,8 +33,10 @@ final class IslandModel: ObservableObject {
     @Published var hasNotch = true
     @Published var fullscreenHidden = false
 
-    static let spring = Animation.spring(response: 0.42, dampingFraction: 0.8)
-    static let expandedSize = CGSize(width: 500, height: 186)
+    /// Opening: a little bounce. Closing: none, like Boring Notch.
+    static let openSpring = Animation.spring(response: 0.42, dampingFraction: 0.8)
+    static let closeSpring = Animation.spring(response: 0.45, dampingFraction: 1.0)
+    static let spring = Animation.interactiveSpring(response: 0.38, dampingFraction: 0.8)
 
     private var cancellables = Set<AnyCancellable>()
     private var pauseTask: Task<Void, Never>?
@@ -44,7 +46,6 @@ final class IslandModel: ObservableObject {
         music.$isPlaying.removeDuplicates()
             .sink { [weak self] playing in MainActor.assumeIsolated { self?.playbackChanged(playing) } }
             .store(in: &cancellables)
-        // Re-render when shared state changes.
         for publisher in [music.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
                           OverlayCenter.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
                           Prefs.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher()] {
@@ -60,6 +61,7 @@ final class IslandModel: ObservableObject {
                       height: max(20, baseNotchSize.height + prefs.notchHeightAdjust))
     }
 
+    /// The compact player shows only for a live session.
     var showsMusic: Bool {
         Prefs.shared.mediaPlayer && NowPlaying.shared.hasTrack && !musicHidden
     }
@@ -77,15 +79,25 @@ final class IslandModel: ObservableObject {
         let notch = notchSize
         switch mode {
         case .idle:
-            return notch
+            // Hovering a closed notch makes it swell a little.
+            return hovering ? CGSize(width: notch.width + 14, height: notch.height + 4) : notch
         case .compact:
-            let grow: CGFloat = hovering ? 12 : 0
-            return CGSize(width: notch.width + 2 * wing + grow, height: notch.height + (hovering ? 3 : 0))
+            let grow: CGFloat = hovering ? 14 : 0
+            return CGSize(width: notch.width + 2 * wing + grow, height: notch.height + (hovering ? 4 : 0))
         case .overlay:
             return overlaySize(OverlayCenter.shared.current)
         case .expanded:
-            return CGSize(width: max(Self.expandedSize.width, notch.width + 2 * wing + 60),
-                          height: notch.height + Self.expandedSize.height - 32)
+            return expandedSize(for: page)
+        }
+    }
+
+    func expandedSize(for page: IslandPage) -> CGSize {
+        let notch = notchSize
+        switch page {
+        case .player: return CGSize(width: max(372, notch.width + 150), height: notch.height + 142)
+        case .weather: return CGSize(width: max(400, notch.width + 170), height: notch.height + 142)
+        case .shelf: return CGSize(width: max(420, notch.width + 190), height: notch.height + 132)
+        case .welcome: return CGSize(width: max(320, notch.width + 110), height: notch.height + 158)
         }
     }
 
@@ -109,43 +121,71 @@ final class IslandModel: ObservableObject {
     var currentSize: CGSize { size(for: mode) }
 
     var availablePages: [IslandPage] {
+        if page == .welcome && expanded { return [.welcome] }
         var pages: [IslandPage] = []
-        if showsMusic || NowPlaying.shared.hasTrack { pages.append(.player) }
+        if Prefs.shared.mediaPlayer && NowPlaying.shared.hasAnyTrack { pages.append(.player) }
         if Prefs.shared.weather { pages.append(.weather) }
         pages.append(.shelf)
         return pages
     }
 
+    /// The page hovering opens, from Settings ▸ General ▸ Hover Shows.
+    var hoverTarget: IslandPage {
+        let pages = availablePages
+        let wanted: IslandPage?
+        switch Prefs.shared.hoverPage {
+        case "player": wanted = .player
+        case "weather": wanted = .weather
+        case "shelf": wanted = .shelf
+        case "last": wanted = page
+        default:
+            // Auto: the player whenever there is a song (live or last played),
+            // the shelf when it holds files, otherwise weather.
+            if pages.contains(.player) { wanted = .player }
+            else if !ShelfStore.shared.items.isEmpty { wanted = .shelf }
+            else { wanted = .weather }
+        }
+        if let wanted, pages.contains(wanted) { return wanted }
+        return pages.first ?? .shelf
+    }
+
     func expand(to page: IslandPage? = nil) {
         let pages = availablePages
-        if let page, pages.contains(page) {
+        if let page, pages.contains(page) || page == .welcome {
             self.page = page
         } else if !pages.contains(self.page) {
             self.page = pages.first ?? .shelf
         }
         if !expanded {
-            withAnimation(Self.spring) { expanded = true }
+            withAnimation(Self.openSpring) { expanded = true }
         }
     }
 
     func collapse() {
-        guard expanded, !dragActive else { return }
-        withAnimation(Self.spring) { expanded = false }
+        guard expanded, !dragActive, page != .welcome else { return }
+        withAnimation(Self.closeSpring) { expanded = false }
+    }
+
+    func finishWelcome() {
+        withAnimation(Self.closeSpring) {
+            expanded = false
+            page = .player
+        }
     }
 
     func flipPage(forward: Bool) {
-        guard Prefs.shared.swipePages else { return }
+        guard Prefs.shared.swipePages, page != .welcome else { return }
         let pages = availablePages
         guard pages.count > 1, let index = pages.firstIndex(of: page) else { return }
         let next = forward ? min(index + 1, pages.count - 1) : max(index - 1, 0)
         guard next != index else { return }
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { page = pages[next] }
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { page = pages[next] }
     }
 
     private func playbackChanged(_ playing: Bool) {
         pauseTask?.cancel()
         if playing {
-            if musicHidden { withAnimation(Self.spring) { musicHidden = false } }
+            if musicHidden { withAnimation(Self.openSpring) { musicHidden = false } }
             return
         }
         let delay: Double
@@ -157,7 +197,7 @@ final class IslandModel: ObservableObject {
         pauseTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled, !NowPlaying.shared.isPlaying, !self.expanded else { return }
-            withAnimation(Self.spring) { self.musicHidden = true }
+            withAnimation(Self.closeSpring) { self.musicHidden = true }
         }
     }
 }

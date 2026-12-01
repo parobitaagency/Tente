@@ -7,6 +7,9 @@ import SwiftUI
 /// macOS 15.4 closed MediaRemote to ordinary apps; `/usr/bin/perl` still has
 /// the entitlement, so the adapter runs inside a perl process and streams
 /// JSON lines to us. One long-lived process, no polling.
+///
+/// When nothing is playing, the last song stays here (also across launches)
+/// so the player can show it and pressing play starts that app again.
 @MainActor
 final class NowPlaying: ObservableObject {
     static let shared = NowPlaying()
@@ -19,6 +22,8 @@ final class NowPlaying: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var duration: Double = 0
     @Published private(set) var bundleID: String?
+    /// A media session is live right now (playing or paused in an app).
+    @Published private(set) var isActive = false
     @Published private(set) var shuffleOn = false
     @Published private(set) var repeatOn = false
     @Published private(set) var isLiked = false
@@ -29,26 +34,34 @@ final class NowPlaying: ObservableObject {
     private var elapsedAt = Date()
     private var rate: Double = 1
     private var state: [String: Any] = [:]
-    private var artworkKey = ""
+    private var songKey = ""
+    /// Which artwork bytes are on screen, so a new song's art is never
+    /// mistaken for the old one.
+    private var artworkSignature = 0
+    private var songArtworkCheck: Task<Void, Never>?
 
     private var process: Process?
     private var buffer = Data()
     private var restartDelay: Double = 1
+    private var prefsWatch: AnyCancellable?
     private let commandQueue = DispatchQueue(label: "com.parobita.tente.mediacommands", qos: .userInitiated)
 
-    /// Something is loaded and the chosen source allows it.
-    var hasTrack: Bool { !title.isEmpty && bundleID != nil }
+    /// A live session the chosen source allows.
+    var hasTrack: Bool { isActive && !title.isEmpty }
+    /// Live or remembered: something to show in the player.
+    var hasAnyTrack: Bool { !title.isEmpty }
 
     var appName: String {
-        guard let bundleID,
-              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return "" }
+        guard let url = appURL else { return "" }
         return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
     }
 
     var appIcon: NSImage? {
-        guard let bundleID,
-              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-        return NSWorkspace.shared.icon(forFile: url.path)
+        appURL.map { NSWorkspace.shared.icon(forFile: $0.path) }
+    }
+
+    private var appURL: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID ?? "com.apple.Music")
     }
 
     func position(at date: Date = Date()) -> Double {
@@ -63,6 +76,7 @@ final class NowPlaying: ObservableObject {
     private static var framework: URL { resources.appendingPathComponent("MediaRemoteAdapter.framework") }
 
     func start() {
+        if title.isEmpty { restoreLastTrack() }
         guard process == nil else { return }
         guard FileManager.default.fileExists(atPath: Self.script.path) else {
             NSLog("Tente: mediaremote-adapter.pl is missing from the app bundle")
@@ -94,8 +108,6 @@ final class NowPlaying: ObservableObject {
         }
     }
 
-    private var prefsWatch: AnyCancellable?
-
     func stop() {
         process?.terminationHandler = nil
         process?.terminate()
@@ -104,7 +116,6 @@ final class NowPlaying: ObservableObject {
 
     private func processEnded() {
         process = nil
-        // Back off so a broken adapter does not spin.
         let delay = restartDelay
         restartDelay = min(restartDelay * 2, 60)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.start() }
@@ -119,8 +130,7 @@ final class NowPlaying: ObservableObject {
                   let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                   let payload = object["payload"] as? [String: Any] else { continue }
             restartDelay = 1
-            let diff = object["diff"] as? Bool ?? false
-            if diff {
+            if object["diff"] as? Bool ?? false {
                 for (key, value) in payload {
                     if value is NSNull { state.removeValue(forKey: key) } else { state[key] = value }
                 }
@@ -129,17 +139,16 @@ final class NowPlaying: ObservableObject {
             }
             apply()
         }
-        if buffer.count > 8_000_000 { buffer.removeAll() } // a runaway line
+        if buffer.count > 8_000_000 { buffer.removeAll() }
     }
 
     // MARK: State
 
     private func apply() {
-        let prefs = Prefs.shared
         let bundle = (state["parentApplicationBundleIdentifier"] as? String) ?? (state["bundleIdentifier"] as? String)
         let allowed: Bool = {
             guard let bundle else { return false }
-            switch prefs.mediaSource {
+            switch Prefs.shared.mediaSource {
             case "spotify": return bundle == "com.spotify.client"
             case "music": return bundle == "com.apple.Music"
             default: return true
@@ -147,10 +156,11 @@ final class NowPlaying: ObservableObject {
         }()
         let newTitle = allowed ? (state["title"] as? String ?? "") : ""
         guard allowed, !newTitle.isEmpty else {
-            if bundleID != nil || !title.isEmpty { clear() }
+            endSession()
             return
         }
 
+        if !isActive { isActive = true }
         if bundleID != bundle { bundleID = bundle }
         if title != newTitle { title = newTitle }
         let newArtist = state["artist"] as? String ?? ""
@@ -180,38 +190,67 @@ final class NowPlaying: ObservableObject {
         if repeatOn != repeating { repeatOn = repeating }
         if let liked = state["isLiked"] as? Bool, liked != isLiked { isLiked = liked }
 
-        let key = "\(bundle ?? ""):\(newTitle):\(newArtist):\(newAlbum)"
-        if let base64 = state["artworkData"] as? String, key != artworkKey || artwork == nil {
-            artworkKey = key
-            decodeArtwork(base64, key: key)
-        } else if key != artworkKey {
-            artworkKey = key
-            // New song, artwork not here yet; keep the old one briefly.
+        let key = "\(bundle ?? "")\u{1}\(newTitle)\u{1}\(newArtist)\u{1}\(newAlbum)"
+        let newSong = key != songKey
+        if newSong {
+            songKey = key
+            saveLastTrack()
+        }
+
+        if let base64 = state["artworkData"] as? String {
+            let signature = Self.signature(of: base64)
+            if signature != artworkSignature {
+                artworkSignature = signature
+                decodeArtwork(base64, signature: signature)
+            }
+        }
+        if newSong {
+            // If the new song brings no art of its own, do not keep showing
+            // the previous song's cover.
+            let artBefore = artworkSignature
+            songArtworkCheck?.cancel()
+            songArtworkCheck = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2.5))
+                guard let self, !Task.isCancelled, self.songKey == key, self.artworkSignature == artBefore,
+                      self.state["artworkData"] == nil else { return }
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    self.artwork = nil
+                    self.palette = .neutral
+                }
+            }
         }
     }
 
-    private func clear() {
-        bundleID = nil
-        title = ""; artist = ""; album = ""
+    /// The app stopped reporting: keep the song as "last played".
+    private func endSession() {
+        guard isActive else { return }
+        isActive = false
         isPlaying = false
-        duration = 0
-        elapsed = 0
-        artwork = nil
-        palette = .neutral
-        artworkKey = ""
+        elapsed = position()
+        elapsedAt = Date()
+        saveLastTrack()
     }
 
-    private func decodeArtwork(_ base64: String, key: String) {
+    private static func signature(of base64: String) -> Int {
+        var hasher = Hasher()
+        hasher.combine(base64.count)
+        hasher.combine(base64.prefix(256))
+        hasher.combine(base64.suffix(256))
+        return hasher.finalize()
+    }
+
+    private func decodeArtwork(_ base64: String, signature: Int) {
         Task.detached(priority: .utility) {
             guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
                   let image = NSImage(data: data) else { return }
             let palette = Palette.extract(from: image)
             await MainActor.run {
-                guard self.artworkKey == key else { return }
-                withAnimation(.easeInOut(duration: 0.5)) {
+                guard self.artworkSignature == signature else { return }
+                withAnimation(.easeInOut(duration: 0.45)) {
                     self.artwork = image
                     self.palette = palette
                 }
+                self.saveLastArtwork(data)
             }
         }
     }
@@ -223,24 +262,100 @@ final class NowPlaying: ObservableObject {
         return nil
     }
 
+    // MARK: Last played
+
+    private static var supportFolder: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let folder = base.appendingPathComponent("Tente", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    private func saveLastTrack() {
+        guard !title.isEmpty else { return }
+        UserDefaults.standard.set(["title": title, "artist": artist, "album": album,
+                                   "bundleID": bundleID ?? "com.apple.Music", "duration": duration],
+                                  forKey: "lastTrack")
+    }
+
+    private func saveLastArtwork(_ data: Data) {
+        let url = Self.supportFolder.appendingPathComponent("last-artwork")
+        DispatchQueue.global(qos: .utility).async { try? data.write(to: url) }
+    }
+
+    private func restoreLastTrack() {
+        guard let saved = UserDefaults.standard.dictionary(forKey: "lastTrack"),
+              let savedTitle = saved["title"] as? String, !savedTitle.isEmpty else { return }
+        title = savedTitle
+        artist = saved["artist"] as? String ?? ""
+        album = saved["album"] as? String ?? ""
+        bundleID = saved["bundleID"] as? String
+        duration = saved["duration"] as? Double ?? 0
+        elapsed = 0
+        if let data = try? Data(contentsOf: Self.supportFolder.appendingPathComponent("last-artwork")),
+           let image = NSImage(data: data) {
+            artwork = image
+            palette = Palette.extract(from: image)
+        }
+    }
+
     // MARK: Controls
 
+    /// The script name for the remembered app, when AppleScript can drive it.
+    private var scriptableApp: String? {
+        switch bundleID ?? "com.apple.Music" {
+        case "com.apple.Music": "Music"
+        case "com.spotify.client": "Spotify"
+        default: nil
+        }
+    }
+
     func playPause() {
+        guard isActive else {
+            resumeLastApp()
+            return
+        }
         elapsed = position()
         elapsedAt = Date()
         isPlaying.toggle()
         send(["send", "2"])
     }
 
-    func next() { send(["send", "4"]) }
-    func previous() { send(["send", "5"]) }
+    func next() {
+        if isActive { send(["send", "4"]) } else { script("next track") }
+    }
+
+    func previous() {
+        if isActive { send(["send", "5"]) } else { script("previous track") }
+    }
+
+    /// Nothing is playing: open the last app and play from where it was.
+    private func resumeLastApp() {
+        isPlaying = true
+        if scriptableApp != nil {
+            script("play")
+        } else if let url = appURL {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.send(["send", "0", "--force"]) }
+        }
+    }
+
+    /// Runs `tell application "<app>" to <command>`; this launches the app.
+    private func script(_ command: String) {
+        guard let app = scriptableApp else { return }
+        commandQueue.async {
+            var error: NSDictionary?
+            NSAppleScript(source: "tell application \"\(app)\" to \(command)")?.executeAndReturnError(&error)
+            if let error { NSLog("Tente: AppleScript \(command) failed: \(error)") }
+        }
+    }
 
     func seek(to seconds: Double) {
         let clamped = max(0, min(seconds, duration))
         elapsed = clamped
         elapsedAt = Date()
         positionStamp &+= 1
-        send(["seek", String(Int(clamped * 1_000_000))])
+        if isActive { send(["seek", String(Int(clamped * 1_000_000))]) }
     }
 
     func toggleShuffle() {
@@ -258,12 +373,7 @@ final class NowPlaying: ObservableObject {
     func toggleLike() {
         isLiked.toggle()
         if bundleID == "com.apple.Music" {
-            let value = isLiked ? "true" : "false"
-            commandQueue.async {
-                let script = NSAppleScript(source: "tell application \"Music\" to set favorited of current track to \(value)")
-                var error: NSDictionary?
-                script?.executeAndReturnError(&error)
-            }
+            script("set favorited of current track to \(isLiked ? "true" : "false")")
         } else {
             send(["send", "106", "--force"])
         }
