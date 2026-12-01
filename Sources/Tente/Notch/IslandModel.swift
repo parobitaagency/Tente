@@ -38,6 +38,9 @@ final class IslandModel: ObservableObject {
     static let closeSpring = Animation.spring(response: 0.45, dampingFraction: 1.0)
     static let spring = Animation.interactiveSpring(response: 0.38, dampingFraction: 0.8)
 
+    /// The top-corner flare of the open island; content stays inside it.
+    static let flare: CGFloat = 12
+
     private var cancellables = Set<AnyCancellable>()
     private var pauseTask: Task<Void, Never>?
 
@@ -94,7 +97,11 @@ final class IslandModel: ObservableObject {
     func expandedSize(for page: IslandPage) -> CGSize {
         let notch = notchSize
         switch page {
-        case .player: return CGSize(width: max(372, notch.width + 150), height: notch.height + 142)
+        case .player:
+            // Measured from Canopy: a 360 × 184 pt body, plus the top flares.
+            let scale = CGFloat(Prefs.shared.playerScale)
+            let body = max(360 * scale, notch.width + 150) + CGFloat(Prefs.shared.playerExtraWidth)
+            return CGSize(width: body + 2 * Self.flare, height: max(184 * scale, notch.height + 140))
         case .weather: return CGSize(width: max(400, notch.width + 170), height: notch.height + 142)
         case .shelf: return CGSize(width: max(420, notch.width + 190), height: notch.height + 132)
         case .welcome: return CGSize(width: max(320, notch.width + 110), height: notch.height + 158)

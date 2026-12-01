@@ -13,7 +13,7 @@ struct IslandRootView: View {
         let size = model.size(for: mode)
         let expanded = mode == .expanded
         let tall = size.height > model.notchSize.height + 4
-        let shape = IslandShape(topRadius: tall ? 14 : 6, bottomRadius: expanded ? 34 : (tall ? 26 : 12))
+        let shape = IslandShape(topRadius: tall ? IslandModel.flare : 6, bottomRadius: expanded ? 30 : (tall ? 26 : 12))
 
         ZStack(alignment: .top) {
             background(shape: shape, mode: mode)
@@ -47,21 +47,27 @@ struct IslandRootView: View {
     }
 
     /// Black and glass layers share one shape and cross-fade, so the
-    /// open/close spring is the same in both styles.
+    /// open/close spring is the same in both styles. The album colours
+    /// spread into the background only in Black; Glass stays clear.
     private func background(shape: IslandShape, mode: IslandMode) -> some View {
         let glass = mode == .expanded && prefs.playerStyle == "glass" && model.page != .welcome
-        let tinted = mode == .expanded && model.page == .player && prefs.matchSongColor && music.hasAnyTrack
+        let tinted = mode == .expanded && model.page == .player && prefs.matchSongColor && music.hasAnyTrack && !glass
+        let strength = prefs.glassIntensity
         return ZStack {
             shape.fill(Color.black).opacity(glass ? 0 : 1)
+            // Clear glass; intensity sets how much of it shows and how dark.
             Color.clear
-                .glassEffect(.clear, in: shape)
-                .opacity(glass ? 1 : 0)
-            // Keeps the top (around the notch) dark and the text readable.
-            LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.25), .clear],
+                .glassEffect(.clear.tint(.black.opacity(0.22 * strength)), in: shape)
+                .opacity(glass ? 0.35 + 0.65 * strength : 0)
+            // Dark around the notch, fading out, like Canopy.
+            LinearGradient(stops: [.init(color: .black, location: 0),
+                                   .init(color: .black.opacity(0.75), location: 0.22),
+                                   .init(color: .black.opacity(0.15), location: 0.55),
+                                   .init(color: .clear, location: 0.8)],
                            startPoint: .top, endPoint: .bottom)
                 .clipShape(shape)
                 .opacity(glass ? 1 : 0)
-            LinearGradient(colors: music.palette.gradientColors.map { $0.opacity(glass ? 0.35 : 0.5) } + [.clear],
+            LinearGradient(colors: music.palette.gradientColors.map { $0.opacity(0.55) } + [.clear],
                            startPoint: .bottom, endPoint: .top)
                 .clipShape(shape)
                 .opacity(tinted ? 1 : 0)
@@ -120,13 +126,17 @@ private struct ExpandedIsland: View {
     var body: some View {
         ZStack(alignment: .top) {
             switch model.page {
-            case .player: PlayerPage(model: model).transition(pageTransition)
-            case .weather: WeatherPage().transition(pageTransition)
-            case .shelf: ShelfPage(model: model).transition(pageTransition)
-            case .welcome: WelcomeCard(model: model).transition(.opacity)
+            case .player:
+                PlayerPage(model: model).transition(pageTransition)
+            case .weather:
+                WeatherPage().padding(.top, model.notchSize.height + 6).transition(pageTransition)
+            case .shelf:
+                ShelfPage(model: model).padding(.top, model.notchSize.height + 6).transition(pageTransition)
+            case .welcome:
+                WelcomeCard(model: model).padding(.top, model.notchSize.height + 6).transition(.opacity)
             }
         }
-        .padding(.top, model.notchSize.height + 6)
+        .padding(.horizontal, IslandModel.flare)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(.white)
     }
@@ -177,47 +187,72 @@ private struct WelcomeCard: View {
 
 // MARK: - Player
 
+/// The open player, laid out on Canopy's measurements (360 × 184 pt):
+/// cover top-left beside the notch, text under the notch, a thin progress
+/// line with times, and centred transport controls. Scaled as a whole.
 struct PlayerPage: View {
     @ObservedObject var model: IslandModel
     @ObservedObject var music = NowPlaying.shared
     @ObservedObject var lyrics = Lyrics.shared
+    @ObservedObject var prefs = Prefs.shared
+
+    static let base = CGSize(width: 360, height: 184)
 
     var body: some View {
-        let accent = Prefs.shared.matchSongColor ? music.palette.accentColor : .white
-        VStack(spacing: 9) {
-            HStack(alignment: .center, spacing: 12) {
-                Artwork(image: music.artwork, size: 50, corner: 11)
-                    .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
-                    .opacity(music.isActive ? 1 : 0.75)
-                VStack(alignment: .leading, spacing: 2) {
-                    MarqueeText(text: music.title, font: .system(size: 14, weight: .semibold))
-                    if Prefs.shared.notchLyrics, music.isActive, !lyrics.lines.isEmpty {
-                        TimelineView(.periodic(from: .now, by: 0.4)) { context in
-                            Text(lyrics.currentLine(at: music.position(at: context.date)) ?? music.artist)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(accent.opacity(0.9))
-                                .lineLimit(1)
-                                .contentTransition(.opacity)
-                        }
-                    } else {
-                        Text(music.isActive ? music.artist : "Last played · \(music.artist)")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.55))
-                            .lineLimit(1)
-                    }
+        let scale = CGFloat(prefs.playerScale)
+        let size = model.expandedSize(for: .player)
+        let width = (size.width - 2 * IslandModel.flare) / scale
+        content(width: width)
+            .frame(width: width, height: size.height / scale, alignment: .top)
+            .scaleEffect(scale, anchor: .top)
+            .frame(width: size.width - 2 * IslandModel.flare, height: size.height, alignment: .top)
+    }
+
+    private func content(width: CGFloat) -> some View {
+        let accent = prefs.matchSongColor ? music.palette.accentColor : .white
+        // Text starts just under the notch.
+        let textTop = max(0, model.notchSize.height - 20)
+        return VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 15) {
+                Artwork(image: music.artwork, size: 58, corner: 13)
+                    .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                    .opacity(music.isActive ? 1 : 0.8)
+                VStack(alignment: .leading, spacing: 4) {
+                    MarqueeText(text: music.title, font: .system(size: 13.5, weight: .semibold))
+                    subtitle(accent: accent)
                 }
-                Spacer(minLength: 6)
-                Visualizer(playing: music.isPlaying, color: accent, bars: 5, height: 14)
-                    .opacity(Prefs.shared.visualizer ? 0.9 : 0)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .padding(.top, 6)
+                .padding(.top, textTop)
+                Visualizer(playing: music.isPlaying, color: accent, bars: 5, height: 13)
+                    .opacity(prefs.visualizer ? 0.95 : 0)
+                    .padding(.top, textTop + 2)
             }
-            .frame(height: 50)
+            .frame(height: 64, alignment: .top)
+            .padding(.top, 20)
             ScrubBar(accent: .white)
+                .padding(.top, 9)
             ControlsRow(accent: accent, large: false)
+                .padding(.top, 14)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 17)
+    }
+
+    @ViewBuilder
+    private func subtitle(accent: Color) -> some View {
+        if prefs.notchLyrics, music.isActive, !lyrics.lines.isEmpty {
+            TimelineView(.periodic(from: .now, by: 0.4)) { context in
+                Text(lyrics.currentLine(at: music.position(at: context.date)) ?? music.artist)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(accent.opacity(0.9))
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+            }
+        } else {
+            Text(music.isActive ? music.artist : "Last played")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.5))
+                .lineLimit(1)
+        }
     }
 }
 
@@ -234,9 +269,12 @@ struct MarqueeText: View {
 
     var body: some View {
         GeometryReader { proxy in
-            HStack(spacing: gap) {
+            HStack(spacing: 0) {
                 label
-                if overflows { label }
+                if overflows {
+                    Text("·").font(font).foregroundStyle(.white.opacity(0.5)).frame(width: gap)
+                    label
+                }
             }
             .offset(x: offset)
             .frame(width: proxy.size.width, alignment: .leading)
@@ -287,8 +325,8 @@ struct ScrubBar: View {
         TimelineView(.periodic(from: .now, by: music.isPlaying ? 0.5 : 3600)) { context in
             let duration = max(music.duration, 0.01)
             let position = dragValue ?? music.position(at: context.date)
-            HStack(spacing: 8) {
-                if showTimes { time(position).frame(width: 32, alignment: .leading) }
+            HStack(spacing: 10) {
+                if showTimes { time(position).frame(width: 30, alignment: .leading) }
                 GeometryReader { proxy in
                     let fraction = CGFloat(min(max(position / duration, 0), 1))
                     ZStack(alignment: .leading) {
@@ -311,7 +349,7 @@ struct ScrubBar: View {
                     .animation(.easeOut(duration: 0.15), value: dragValue == nil)
                 }
                 .frame(height: 14)
-                if showTimes { time(duration).frame(width: 32, alignment: .trailing) }
+                if showTimes { time(duration).frame(width: 30, alignment: .trailing) }
             }
         }
     }
@@ -319,7 +357,7 @@ struct ScrubBar: View {
     private func time(_ seconds: Double) -> some View {
         let total = Int(abs(seconds).rounded())
         let text = (seconds < 0 ? "-" : "") + String(format: "%d:%02d", total / 60, total % 60)
-        return Text(text).font(.system(size: 10, weight: .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.55))
+        return Text(text).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.45))
     }
 }
 
@@ -331,13 +369,13 @@ struct ControlsRow: View {
     @ObservedObject var accessories = AccessoryMonitor.shared
 
     var body: some View {
-        let big: CGFloat = large ? 30 : 26
-        let small: CGFloat = large ? 20 : 17
+        let big: CGFloat = large ? 30 : 25
+        let small: CGFloat = large ? 20 : 18
         HStack(spacing: 0) {
             leftButton(size: small - 2)
-                .frame(width: 40, alignment: .leading)
+                .frame(width: 44, alignment: .leading)
             Spacer()
-            HStack(spacing: large ? 34 : 28) {
+            HStack(spacing: large ? 40 : 30) {
                 button("backward.fill", size: small) { music.previous() }
                 button(music.isPlaying ? "pause.fill" : "play.fill", size: big) { music.playPause() }
                     .contentTransition(.symbolEffect(.replace))
@@ -345,7 +383,8 @@ struct ControlsRow: View {
             }
             Spacer()
             outputButton(size: small)
-                .frame(width: 40, alignment: .trailing)
+                .frame(width: 44, alignment: .trailing)
+                .padding(.trailing, 8)
         }
     }
 

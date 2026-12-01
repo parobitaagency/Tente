@@ -217,8 +217,8 @@ private struct GeneralPage: View {
         Footnote("Simulate Notch draws the island on displays without a notch, like an external monitor.")
         SectionLabel("Tuning")
         Card {
-            SliderRow(title: "Width", value: $prefs.notchWidthAdjust, range: -30...30) { "\($0 > 0 ? "+" : "")\(Int($0)) pt" }
-            SliderRow(title: "Height", value: $prefs.notchHeightAdjust, range: -8...8) { "\($0 > 0 ? "+" : "")\(Int($0)) pt" }
+            SliderRow(title: "Width", value: $prefs.notchWidthAdjust, range: -40...60) { "\($0 > 0 ? "+" : "")\(Int($0)) pt" }
+            SliderRow(title: "Height", value: $prefs.notchHeightAdjust, range: -8...12) { "\($0 > 0 ? "+" : "")\(Int($0)) pt" }
         }
         Footnote("Nudge the pill's size until the red outline matches your physical notch exactly.")
             .onChange(of: prefs.notchWidthAdjust) { _, _ in AppDelegate.shared?.notch.flashTuningOutline() }
@@ -259,11 +259,19 @@ private struct MediaPage: View {
         Footnote("Pick what the player's left button does, or None to leave the slot empty. The right button always switches your audio output.")
         SectionLabel("Appearance")
         Card {
-            SegmentRow(title: "Player", options: [.init("black", "Black"), .init("glass", "Glass")], selection: $prefs.playerStyle)
+            SegmentRow(title: "Player", options: [.init("black", "Black"), .init("glass", "Liquid Glass")], selection: $prefs.playerStyle)
+            if prefs.playerStyle == "glass" {
+                SliderRow(title: "Glass Intensity", value: $prefs.glassIntensity, range: 0...1, step: 0.05) { "\(Int($0 * 100))%" }
+            }
+            SliderRow(title: "Player Size", value: $prefs.playerScale, range: 0.8...1.3, step: 0.05) { "\(Int($0 * 100))%" }
+            SliderRow(title: "Player Width", value: $prefs.playerExtraWidth, range: -40...120, step: 5) {
+                "\($0 > 0 ? "+" : "")\(Int($0)) pt"
+            }
             ToggleRow(title: "Match Song Color", isOn: $prefs.matchSongColor)
             ToggleRow(title: "Visualizer", isOn: $prefs.visualizer)
             ToggleRow(title: "Lyrics", isOn: $prefs.notchLyrics)
         }
+        Footnote("Match Song Color spreads the cover's colours into the black player. Liquid Glass stays clear; Glass Intensity sets how strong the glass is.")
         SectionLabel("Behavior")
         Card {
             SegmentRow(title: "Collapse on Pause", options: [.init("instant", "Instantly"), .init("delay", "After Delay"), .init("never", "Never")],

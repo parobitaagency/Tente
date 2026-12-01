@@ -36,6 +36,12 @@ final class Prefs: ObservableObject {
     var matchSongColor: Bool { get { value("matchSongColor", true) } set { store("matchSongColor", newValue) } }
     /// "black" or "glass".
     var playerStyle: String { get { value("playerStyle", "black") } set { store("playerStyle", newValue) } }
+    /// Open player scale, 0.8...1.3.
+    var playerScale: Double { get { value("playerScale", 1.0) } set { store("playerScale", newValue) } }
+    /// Extra width for the open player, in points.
+    var playerExtraWidth: Double { get { value("playerExtraWidth", 0.0) } set { store("playerExtraWidth", newValue) } }
+    /// Liquid Glass strength, 0...1.
+    var glassIntensity: Double { get { value("glassIntensity", 0.5) } set { store("glassIntensity", newValue) } }
     var notchLyrics: Bool { get { value("notchLyrics", true) } set { store("notchLyrics", newValue) } }
     var visualizer: Bool { get { value("visualizer", true) } set { store("visualizer", newValue) } }
 
