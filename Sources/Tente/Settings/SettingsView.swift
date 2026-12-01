@@ -261,9 +261,9 @@ private struct MediaPage: View {
         Card {
             SegmentRow(title: "Player", options: [.init("black", "Black"), .init("glass", "Liquid Glass")], selection: $prefs.playerStyle)
             if prefs.playerStyle == "glass" {
-                SliderRow(title: "Refraction", value: $prefs.glassRefraction, range: 0...4, step: 0.1) { String(format: "%.1f×", $0) }
-                SliderRow(title: "Rainbow", value: $prefs.glassRainbow, range: 0...6, step: 0.1) { String(format: "%.1f×", $0) }
-                SliderRow(title: "Frost", value: $prefs.glassFrost, range: 0...1.5, step: 0.05) { String(format: "%.2f×", $0) }
+                SliderRow(title: "Refraction", value: $prefs.glassRefraction, range: 0...3, step: 0.1) { String(format: "%.1f×", $0) }
+                SliderRow(title: "Rainbow", value: $prefs.glassRainbow, range: 0...3, step: 0.1) { String(format: "%.1f×", $0) }
+                SliderRow(title: "Frost", value: $prefs.glassFrost, range: 0...4, step: 0.1) { String(format: "%.1f×", $0) }
                 SliderRow(title: "Rim Light", value: $prefs.glassRim, range: 0...3, step: 0.1) { String(format: "%.1f×", $0) }
             }
             SliderRow(title: "Player Size", value: $prefs.playerScale, range: 0.8...1.3, step: 0.05) { "\(Int($0 * 100))%" }

@@ -13,13 +13,28 @@ Burak ile **Türkçe** konuş. Kısa ve direkt ol, övgü yok.
 ## Derleme
 - `bash Scripts/build.sh` komutu `build/Tente.app` ve `dist/Tente.dmg` üretir. Command Line Tools (macOS 26 SDK) ve cmake gerekir. Script MediaRemoteAdapter'ı kendisi indirip derler.
 - `main`'e her push'ta GitHub Actions (macos-15, Xcode 26) derler ve DMG'yi `latest` release olarak yayınlar.
-- Yerelde hızlı test:
+- **Yerelde macOS 27 SDK ile derlenmiyor:** SDK 27'de `@State` bir makro ve eklentisi (`SwiftUIMacros`) sadece tam Xcode'da var. Command Line Tools'taki 26.5 SDK ile derle (CI de SDK 26 kullanıyor):
   ```bash
-  bash Scripts/build.sh
+  SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk bash Scripts/build.sh
   pkill -x Tente
   open build/Tente.app
   ```
-  Çentik bölgesinin ekran görüntüsü için: `screencapture -x -R <x>,0,<w>,<h> /tmp/notch.png`. Terminal'e Ekran Kaydı izni gerekir.
+- Her yeni ad-hoc imzalı derleme macOS için yeni uygulama sayılır. Bluetooth gibi izinleri yeniden sorar.
+- **Ekran görüntüsü (Claude için):** Claude Code'un kabuğu Ekran Kaydı izni alamıyor, çünkü süreci Claude uygulamasından "disclaimed". Bunun yerine `bash Scripts/make-tenteshot.sh` ile `build/TenteShot.app` bir kez derlenir, Burak ona Ekran Kaydı izni verir (verildi, 2 Ara 2026). Sonra: `open -W -n build/TenteShot.app --args -x -R 355,0,760,300 /mutlak/yol/notch.png`. Çıktı yolu **mutlak** olmalı. TenteShot'ı yeniden derleme, izin sıfırlanır.
+
+## Performans kuralı: sürekli %1 CPU altı
+Burak'ın Mac'i ısınıyordu. 2 Ara 2026'da ölçüldü ve düzeltildi:
+
+| Durum | Önce | Sonra |
+|---|---|---|
+| Boşta, fare hareket ederken | %1,3 CPU, ~77 uyanma/sn | %0, 0 uyanma/sn |
+| Müzik çalarken (compact) | Tente %5,3, WindowServer %35 | Tente ~%0,1, WindowServer'a ek yük yok |
+
+- **Global fare monitörü kullanma.** Her fare hareketinde uygulamayı uyandırıyor. Bunun yerine çentiğin üstünde `SensorPanel` var: %1 siyah, görünmez bir pencere, tracking area ile giriş/sürükleme algılıyor. Fare monitörleri sadece imleç adadayken açılıyor ve ada sakinleşince kendilerini kaldırıyor (`NotchController.installMonitors/removeMonitors`).
+- **Sürekli animasyonu SwiftUI ile yapma** (`TimelineView`, `repeatForever`). Core Animation kullan: render server yürütür, uygulama uyanmaz. Örnek: `Visualizer` (`Glyphs.swift`), CAKeyframeAnimation ve `preferredFrameRateRange` 20 fps.
+- Görünmeyen animasyonu durdur (visualizer kapalıysa `playing: false`).
+- Ölçüm: `ps -p <pid> -o time=` farkı (30 sn) ve `top -l N -s 5 -pid <pid> -stats pid,cpu,idlew`. WindowServer'ı Tente açık/kapalı sırayla karşılaştır, kendi başına %5–30 arasında oynuyor.
+- Açık kalan iş: ada açıkken `MarqueeText` (`repeatForever`) ve 0,4–0,5 sn'lik `TimelineView`'lar CPU harcıyor. Sadece hover sırasında, yine de CA'ya taşınabilir.
 
 ## Mimari (Sources/Tente)
 | Klasör / dosya | İçerik |
@@ -30,44 +45,31 @@ Burak ile **Türkçe** konuş. Kısa ve direkt ol, övgü yok.
 | `System/` | `Sensory` (ses/parlaklık), `Battery`, `Accessories` + `GalaxyBuds` (Buds2 pili, RFCOMM üzerinden), `Focus` (DND veritabanı, Tam Disk Erişimi ister), `Weather` (Open-Meteo), `Overlays` |
 | `Notch/NotchController` | Ekran başına panel. Hover: 0,3 sn gecikme, haptic, açılış yayı 0.42/0.8, kapanış 0.45/1.0. Fare olaylarını global monitor ile izler, polling yok. |
 | `Notch/IslandModel`, `IslandViews` | Durumlar (idle/compact/overlay/expanded), Canopy ölçülerinde oynatıcı (360×184 pt gövde) |
-| `Notch/BackdropGlass`, `SystemGlass` | Liquid Glass denemesi. **Şu an çalışmıyor**, aşağıya bak. |
+| `Notch/BackdropGlass` | Liquid Glass: Apple'ın yapısıyla backdrop + `glassBackground` + SDF şekli. Aşağıya bak. |
+| `Notch/NotchController` → `SensorPanel` | Çentik üstündeki görünmez sensör penceresi (performans kuralı). |
 | `LockScreen/` | SkyLight ile kilit ekranı kartı, widget satırı, Full Art |
 | `Settings/` | Canopy düzeninde ayarlar penceresi |
 
-## AÇIK GÖREV: Liquid Glass (Canopy'deki gibi)
-Hedef görüntü: `docs/reference/canopy-glass-player.png`.
-- Arkadaki gerçek ekran (pencereler dahil) net görünür, buzlu değil.
-- Kenarlarda güçlü mercek kırılması ve ince gökkuşağı saçağı (chromatic aberration) var.
-- Üstte çentik çevresinde siyahtan şeffafa giden bir geçiş var.
-- Açılış animasyonu bozulmamalı. Efekt gecikmeyle sonradan "pat" diye gelmemeli.
+## Liquid Glass (Canopy'deki gibi): ÇALIŞIYOR (2 Ara 2026)
+Hedef görüntü: `docs/reference/canopy-glass-player.png`. Arkası net, kenarlarda güçlü mercek kırılması ve gökkuşağı saçağı, üstte siyahtan şeffafa geçiş.
 
-### Denenenler ve sonuçları
-1. **SwiftUI `.glassEffect(.clear)`:** Buzlu görünüyor. Yüzen panelde Apple camı arkayı sadece bulanıklaştırıyor.
-2. **Duvar kağıdını Metal shader ile bükmek:** Yanlış yaklaşım. Pencereleri göstermiyor, dinamik duvar kağıtlarında bozuluyor. Kaldırıldı.
-3. **Açıldıktan sonra SwiftUI cam katmanlarını KVC ile kurcalamak (GlassTuner):** Efekt birkaç saniye sonra ve bozuk görünüyordu. Kaldırıldı.
-4. **Şu anki deneme: kendi `CABackdropLayer` katmanı (`windowServerAware = true`) + `CAFilter filterWithType:"glassBackground"`.**
-   - Sonuç: tamamen şeffaf, hiçbir efekt yok, kaydırıcılar bir şey değiştirmiyor (`docs/reference/tente-glass-broken.png`).
-   - Filtrenin 78 inputKey'inin hepsi `nil` geliyor. Liste `~/Downloads/Tente-glass.txt` içinde.
-   - Ekran dışı pencerede SwiftUI camından değer okuma (`SystemGlass.capture`) **hiçbir şey bulamadı**. Pencere -6000,-6000 konumunda, muhtemelen hiç render edilmiyor.
+**Yapı** (`NSGlassEffectView`'in katman ağacı ekranda görünen bir pencerede dökülerek bulundu):
+```
+CABackdropLayer  windowServerAware=1, filters=[glassBackground]
+  └ CASDFLayer  name="@0"        ← filtrenin inputSourceSublayerName'i
+      └ CALayer
+          └ CASDFElementLayer   şekil (cornerRadius, cornerCurve continuous)
+```
+- `glassBackground` bu SDF katmanı olmadan **hiçbir şey çizmez**. Eski denemenin tamamen şeffaf olmasının sebebi buydu.
+- Alt görünümü olmayan NSView'de `layout()` çağrılmıyor. SDF boyutu `setFrameSize` içinde güncellenmeli, yoksa köşeler gönye gibi kırılıyor.
+- Apple'ın clear cam değerleri: inner refraction -60/20, blur 10, face white 0.8, highlight 0.4. Aberration anahtarları (`inputAberrationAmount/Height/Offset/Angle`) Apple'da boş, Canopy dolduruyor.
+- Canopy'ye ayarlanmış 1× değerler `BackdropGlass.apply` içinde: refraction -55 / yükseklik 24, aberration 0.6, blur 0.6. Kaydırıcılar (Ayarlar ▸ Media) bunları çarpıyor. Prefs anahtarları `glass2*`, eski `glass*` anahtarları hiç çalışmadığı için bırakıldı.
+- `scale` 0.5 ile 1.0 arasında görünür fark yok, 1.0 kullanılıyor.
+- Ayar yaparken ayrı test penceresi kullan: aynı `BackdropGlass.swift` + referans duvar kağıdı arka planı + TenteShot. Değerler komut satırından verilir, çok hızlı.
 
-### Canopy'nin binary'sinden çıkanlar (`strings`)
-- Kullandığı sınıflar:
-  - `CABackdropLayer` (`setWindowServerAware:`, `samplesWindowServer`, `scale`, `marginWidth`, `tracksLuma`)
-  - `CAFilter filterWithType:` ile `"glassBackground"`
-  - `NSGlassEffectView` ve private `variant` / `_subvariant`
-  - `CASDFLayer`, `CASDFElementLayer`, `CASDFGlassHighlightEffect`, `CASDFOutputEffect`, `SwiftUI.SDFLayer`, `SDFPortalLayer`
-  - SwiftUI `layerEffect` ve `colorEffect` shader'ları, `default.metallib`
-- `GlassEffectView` coordinator alanları: `appliedVariant`, `appliedSubvariant`, `cornerRadius`, `blackCap`, `squareTop`, `aberration`, `aberrationHeight`, `saturation`, `refraction`, `refractionReach`, `shadowOpacity`, `rimAmount`, `rimThickness`, `rimAngle`, `frost`, `faceTint`, `backdropRef`, `quality`, `clear`, `alpha`, `regularStyle`, `refractionTuned`, `subvariantName`.
-- Anahtar yolu: `filters.glass.inputBlurRadius`.
+**Denenip bırakılanlar:** `.glassEffect(.clear)` (buzlu), duvar kağıdını Metal ile bükmek (pencereleri göstermiyor), açıldıktan sonra KVC ile cam katmanını kurcalamak (geç ve bozuk), ekran dışı pencereden değer okumak (`SystemGlass`, silindi; pencere hiç kapanmıyordu).
 
-Bu bulgulardan çıkan tahmin: Canopy bir `NSGlassEffectView` (muhtemelen private `_variant` ile) oluşturuyor. Sonra içindeki `CABackdropLayer`'ı bulup `windowServerAware` yapıyor ve filtre değerlerini (refraction, aberration, blur) değiştiriyor. `glassBackground` filtresi muhtemelen bir SDF katmanı (`inputSourceSublayerName`) olmadan bir şey çizmiyor.
-
-### Önerilen sonraki adımlar (yerelde, ekran görüntüsüyle doğrulayarak)
-1. **Ekranda görünen** bir pencerede `NSGlassEffectView` (style `.clear`) oluştur. Katman ağacını dök: sınıf adları, filtre adları, her inputKey'in değeri. Böylece Apple'ın gerçek değerleri ve yapısı görülür.
-2. `NSGlassEffectView`'in private `_variant` değerlerini dene ve hangisinin Canopy'ye en yakın olduğunu ekran görüntüleriyle karşılaştır.
-3. O ağaçtaki backdrop'u `windowServerAware` yap. Filtre değerlerini **oluşturma anında** ayarla, açılış animasyonu sırasında değil.
-4. Ayarlar ▸ Media'daki Refraction / Rainbow / Frost / Rim Light kaydırıcılarını gerçekten çalışan parametrelere bağla.
-5. Her denemede çentiğin ekran görüntüsünü al ve `docs/reference/canopy-glass-player.png` ile karşılaştır.
+**Kalan:** Gerçek çentikte açık renkli arka plan önünde Burak'ın göz kontrolü. Açılış animasyonunda efektin ilk karede olduğunu gözle doğrula.
 
 ## Diğer bekleyenler
 - Kilit ekranı widget satırının konumu (`LockScreen.swift`, saat altı, ekranın %26'sı) sadece tahmin, gerçek Mac'te kontrol et.

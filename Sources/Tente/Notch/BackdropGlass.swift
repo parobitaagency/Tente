@@ -2,108 +2,141 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// Liquid glass built the way the system builds it: a Core Animation
-/// backdrop layer that samples the window server (so it sees whatever is
-/// really behind the island, no screen recording), with Apple's private
-/// "glassBackground" filter on it. All parameters are set once when the
-/// layer is made, so there is no delay or pop when the island opens.
+/// Liquid glass built the way AppKit's own NSGlassEffectView builds it
+/// (its layer tree was dumped on macOS 27):
 ///
-/// Knobs (Settings ▸ Media ▸ Liquid Glass) scale the filter's own defaults:
-/// refraction (lens strength and reach), rainbow (chromatic aberration),
-/// frost (blur) and rim (edge highlight).
+///     CABackdropLayer  windowServerAware, filters = [glassBackground]
+///       └ CASDFLayer "@0"            ← the filter's inputSourceSublayerName
+///           └ CALayer
+///               └ CASDFElementLayer  the rounded shape (cornerRadius)
+///
+/// The glassBackground filter draws nothing without that SDF shape, which
+/// is why the earlier attempt was fully transparent. The backdrop samples
+/// the window server, so real windows behind the island show through, not
+/// only the wallpaper. Everything is set when the layer is made, so the
+/// effect is there from the first frame of the open animation.
+///
+/// Knobs (Settings ▸ Media): 1× is the Canopy look.
 final class BackdropGlassNSView: NSView {
-    private(set) var glassFilter: NSObject?
+    private let sdf: CALayer
+    private let element: CALayer
+    private var glassFilter: NSObject?
 
     override init(frame: NSRect) {
+        sdf = (NSClassFromString("CASDFLayer") as? CALayer.Type)?.init() ?? CALayer()
+        element = (NSClassFromString("CASDFElementLayer") as? CALayer.Type)?.init() ?? CALayer()
         super.init(frame: frame)
         wantsLayer = true
         configure()
-        NotificationCenter.default.addObserver(forName: SystemGlass.didCapture, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.apply(GlassSettings.current) }
-        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     override func makeBackingLayer() -> CALayer {
-        if let type = NSClassFromString("CABackdropLayer") as? CALayer.Type {
-            return type.init()
-        }
-        return CALayer()
+        (NSClassFromString("CABackdropLayer") as? CALayer.Type)?.init() ?? CALayer()
     }
 
     override var isFlipped: Bool { true }
 
+    var cornerRadius: CGFloat = 30 {
+        didSet {
+            guard cornerRadius != oldValue else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            element.cornerRadius = cornerRadius
+            CATransaction.commit()
+        }
+    }
+
     private func configure() {
         guard let layer else { return }
         set(true, "windowServerAware", on: layer)
-        set(NSNumber(value: 1.0), "scale", on: layer)          // sample at full resolution: crisp
-        set(NSNumber(value: 60.0), "marginWidth", on: layer)    // let the lens reach past the edge
-        set(true, "allowsInPlaceFiltering", on: layer)
-        layer.cornerCurve = .continuous
-        layer.masksToBounds = true
+        // Apple samples at half resolution; full keeps the background crisp.
+        set(NSNumber(value: 1.0), "scale", on: layer)
+        // Room for the lens to pull in pixels from just outside the edge.
+        set(NSNumber(value: 40.0), "marginWidth", on: layer)
 
-        if let filter = Self.makeFilter("glassBackground") {
-            filter.setValue("glassBackground", forKey: "name")
-            glassFilter = filter
-            GlassDiagnostics.record(filter: filter, layer: layer)
-        } else if let blur = Self.makeFilter("gaussianBlur") {
-            blur.setValue("gaussianBlur", forKey: "name")
-            glassFilter = blur
-        }
+        sdf.name = "@0"
+        let holder = CALayer()
+        element.cornerRadius = cornerRadius
+        element.cornerCurve = .continuous
+        holder.addSublayer(element)
+        sdf.addSublayer(holder)
+        layer.addSublayer(sdf)
+
+        glassFilter = Self.makeFilter("glassBackground")
         apply(GlassSettings.current)
     }
 
-    /// Starting values when Apple's could not be read (rough guesses).
-    private static let fallback: [String: Double] = [
-        "inputOuterRefractionAmount": 30, "inputOuterRefractionHeight": 20,
-        "inputInnerRefractionAmount": 10, "inputInnerRefractionHeight": 12,
-        "inputRefractionDistance0": 0, "inputRefractionDistance1": 24, "inputRefractionOpacity": 1,
-        "inputBlurRadius": 3, "inputFaceOpacity": 0.1,
-        "inputAberrationAmount": 0.6, "inputAberrationHeight": 12,
-        "inputKeyFillHighlightAmount": 0.6, "inputKeyFillHighlightHeight": 2,
-        "inputKeyFillHighlightAngle": 2.35, "inputKeyFillHighlightSpread": 1,
-    ]
+    // layout() is not called for a view without subviews, so the shape
+    // follows the frame directly.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layoutShape()
+    }
 
+    override func layout() {
+        super.layout()
+        layoutShape()
+    }
+
+    private func layoutShape() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sdf.frame = bounds
+        element.frame = bounds
+        CATransaction.commit()
+    }
+
+    /// Apple's clear-glass values (dumped from NSGlassEffectView), with the
+    /// lens, rainbow and highlight pushed towards Canopy and the frost
+    /// taken almost away. Each knob scales its group.
     func apply(_ settings: GlassSettings) {
-        guard let layer, let original = glassFilter, let filter = original.copy() as? NSObject else { return }
+        guard let layer, let base = glassFilter, let filter = base.copy() as? NSObject else { return }
+        let r = settings.refraction, c = settings.rainbow, f = settings.frost, h = settings.rim
+        let values: [String: Any] = [
+            "inputSourceSublayerName": "@0",
+            // Lens: a band along the edge that bends the background inward.
+            // Tuned against docs/reference/canopy-glass-player.png.
+            "inputInnerRefractionAmount": -55 * r,
+            "inputInnerRefractionHeight": 16 + 8 * r,
+            "inputOuterRefractionAmount": 0,
+            "inputOuterRefractionHeight": 0,
+            "inputRefractionDistance0": -1,
+            "inputRefractionDistance1": 0,
+            "inputRefractionOpacity": 0,
+            // Rainbow fringe on the bent band.
+            "inputAberrationAmount": 0.6 * c,
+            "inputAberrationHeight": 16 + 8 * r,
+            "inputAberrationOffset": 0,
+            "inputAberrationAngle": 0,
+            // Clear, not frosted.
+            "inputBlurRadius": 0.6 * f,
+            "inputFaceOpacity": 1,
+            "inputFaceColorMatrixWhite": 1.0 - 0.05 * max(0, f - 1),
+            "inputFaceColorMatrixBlack": 0.02 * max(0, f - 1),
+            "inputFaceColorMatrixSaturation": 1.05,
+            // Thin rim light from the top.
+            "inputKeyFillHighlightAmount": 0.4 * h,
+            "inputKeyFillHighlightHeight": 0.6,
+            "inputKeyFillHighlightAngle": Double.pi / 2,
+            "inputKeyFillHighlightSpread": 1.309,
+            "inputKeyFillHighlightSpreadSDR": 1.309,
+            "inputKeyFillHighlightEffectOffset": -0.5,
+            "inputKeyFillHighlightColorBias": -0.25,
+            "inputShadowOpacity": 0,
+            "inputBleedOpacity": 0,
+            "inputClamp": 1,
+        ]
         let keys = Set(Self.inputKeys(of: filter))
-        let system = SystemGlass.values
-        // 1. Apple's own values for clear glass (colour matrices included).
-        for (key, value) in system where keys.contains(key) {
+        for (key, value) in values where keys.contains(key) {
             filter.setValue(value, forKey: key)
         }
-        // 2. Our knobs, as multipliers on those values.
-        for key in keys {
-            let base: Double
-            if let number = system[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-                base = number.doubleValue
-            } else if system.isEmpty, let guess = Self.fallback[key] {
-                base = guess
-            } else {
-                continue
-            }
-            let lower = key.lowercased()
-            var value: Double?
-            if lower.contains("blurradius") && !lower.contains("shadow") && !lower.contains("bleed") {
-                value = base * settings.frost
-            } else if lower.contains("refractionamount") {
-                value = base * settings.refraction
-            } else if lower.contains("refractionheight") {
-                value = base * (0.5 + 0.5 * settings.refraction)
-            } else if lower.contains("aberrationamount") || lower.contains("aberrationheight") {
-                value = base * settings.rainbow
-            } else if lower.contains("keyfillhighlightamount") {
-                value = base * settings.rim
-            } else if lower == "inputfaceopacity" || lower == "inputbleedopacity" || lower.contains("blurfill") {
-                value = base * settings.frost
-            } else if system.isEmpty {
-                value = base
-            }
-            if let value { filter.setValue(value, forKey: key) }
-        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         layer.filters = [filter]
+        CATransaction.commit()
     }
 
     // MARK: Helpers
@@ -113,8 +146,8 @@ final class BackdropGlassNSView: NSView {
         let selector = NSSelectorFromString("filterWithType:")
         guard cls.responds(to: selector),
               let result = cls.perform(selector, with: type)?.takeUnretainedValue() as? NSObject else { return nil }
-        // An unknown type still returns a filter with no inputs.
-        return inputKeys(of: result).isEmpty && type == "glassBackground" ? nil : result
+        result.setValue(type, forKey: "name")
+        return result
     }
 
     static func inputKeys(of filter: NSObject) -> [String] {
@@ -128,7 +161,7 @@ final class BackdropGlassNSView: NSView {
     }
 }
 
-/// The four knobs, each a multiplier on the filter's default (1 = Apple's).
+/// The four knobs; 1× each is the Canopy look.
 struct GlassSettings: Equatable {
     var refraction: Double
     var rainbow: Double
@@ -147,11 +180,15 @@ struct BackdropGlass: NSViewRepresentable {
     var cornerRadius: CGFloat
 
     func makeNSView(context: Context) -> BackdropGlassNSView {
-        BackdropGlassNSView(frame: .zero)
+        let view = BackdropGlassNSView(frame: .zero)
+        view.cornerRadius = cornerRadius
+        context.coordinator.last = settings
+        view.apply(settings)
+        return view
     }
 
     func updateNSView(_ view: BackdropGlassNSView, context: Context) {
-        view.layer?.cornerRadius = cornerRadius
+        view.cornerRadius = cornerRadius
         if context.coordinator.last != settings {
             context.coordinator.last = settings
             view.apply(settings)
@@ -162,43 +199,5 @@ struct BackdropGlass: NSViewRepresentable {
 
     final class Coordinator {
         var last: GlassSettings?
-    }
-}
-
-/// Writes the glass filter's parameters and defaults once, to
-/// ~/Downloads/Tente-glass.txt, so they can be matched to Canopy.
-enum GlassDiagnostics {
-    private static var written = false
-
-
-    static func record(filter: NSObject, layer: CALayer) {
-        guard !written else { return }
-        written = true
-        var lines = ["Tente glass diagnostics", "backdrop layer: \(NSStringFromClass(type(of: layer)))"]
-        for key in ["windowServerAware", "scale", "marginWidth", "allowsInPlaceFiltering"] {
-            if layer.responds(to: NSSelectorFromString(key)) {
-                lines.append("  \(key) = \(layer.value(forKey: key) ?? "nil")")
-            }
-        }
-        lines.append("filter glassBackground inputs:")
-        for key in BackdropGlassNSView.inputKeys(of: filter) {
-            let value = filter.value(forKey: key).map { "\($0)" } ?? "nil"
-            lines.append("  \(key) = \(value.replacingOccurrences(of: "\n", with: " "))")
-        }
-        try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
-    }
-
-    static var url: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/Tente-glass.txt")
-    }
-
-    /// Adds the values Apple uses for clear glass on this Mac.
-    static func appendSystemValues(_ values: [String: Any]) {
-        var text = (try? String(contentsOf: url, encoding: .utf8)) ?? "Tente glass diagnostics"
-        text += "\n\nsystem clear glass values:\n"
-        for key in values.keys.sorted() {
-            text += "  \(key) = \("\(values[key]!)".replacingOccurrences(of: "\n", with: " "))\n"
-        }
-        try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 }

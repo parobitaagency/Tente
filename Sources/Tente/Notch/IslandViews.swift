@@ -112,7 +112,7 @@ private struct CompactMusic: View {
             Artwork(image: music.artwork, size: art, corner: 6)
                 .frame(width: model.wing, alignment: .center)
             Spacer(minLength: notch.width)
-            Visualizer(playing: music.isPlaying,
+            Visualizer(playing: music.isPlaying && Prefs.shared.visualizer,
                        color: Prefs.shared.matchSongColor ? music.palette.accentColor : .white,
                        height: art * 0.7)
                 .opacity(Prefs.shared.visualizer ? 1 : 0)
@@ -227,7 +227,7 @@ struct PlayerPage: View {
                     subtitle(accent: accent)
                 }
                 .padding(.top, textTop)
-                Visualizer(playing: music.isPlaying, color: accent, bars: 5, height: 13)
+                Visualizer(playing: music.isPlaying && prefs.visualizer, color: accent, bars: 5, height: 13)
                     .opacity(prefs.visualizer ? 0.95 : 0)
                     .padding(.top, textTop + 2)
             }

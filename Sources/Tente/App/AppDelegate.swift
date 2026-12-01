@@ -17,17 +17,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        SystemGlass.capture()
+        // The island first: if a later service throws (IOBluetooth does when
+        // Bluetooth permission is missing), AppKit skips the rest of this
+        // method, and the notch must exist regardless.
         AudioOutput.shared.start()
         NowPlaying.shared.start()
+        notch.start()
+        LockScreenPlayer.shared.start()
         Lyrics.shared.start()
         BatteryMonitor.shared.start()
         SensoryMonitor.shared.start()
-        AccessoryMonitor.shared.start()
         FocusMonitor.shared.start()
         WeatherService.shared.start()
-        notch.start()
-        LockScreenPlayer.shared.start()
+        // Last, and on the next turn of the run loop, so a throw here
+        // cannot take anything else down.
+        DispatchQueue.main.async { AccessoryMonitor.shared.start() }
 
         updateStatusItem()
         Prefs.shared.didChange

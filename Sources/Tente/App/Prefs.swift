@@ -40,11 +40,11 @@ final class Prefs: ObservableObject {
     var playerScale: Double { get { value("playerScale", 1.0) } set { store("playerScale", newValue) } }
     /// Extra width for the open player, in points.
     var playerExtraWidth: Double { get { value("playerExtraWidth", 0.0) } set { store("playerExtraWidth", newValue) } }
-    /// Liquid Glass knobs: multipliers on Apple's glass defaults.
-    var glassRefraction: Double { get { value("glassRefraction", 1.5) } set { store("glassRefraction", newValue) } }
-    var glassRainbow: Double { get { value("glassRainbow", 2.5) } set { store("glassRainbow", newValue) } }
-    var glassFrost: Double { get { value("glassFrost", 0.3) } set { store("glassFrost", newValue) } }
-    var glassRim: Double { get { value("glassRim", 1.3) } set { store("glassRim", newValue) } }
+    /// Liquid Glass knobs: 1 = the Canopy look (new keys; the old ones never worked).
+    var glassRefraction: Double { get { value("glass2Refraction", 1.0) } set { store("glass2Refraction", newValue) } }
+    var glassRainbow: Double { get { value("glass2Rainbow", 1.0) } set { store("glass2Rainbow", newValue) } }
+    var glassFrost: Double { get { value("glass2Frost", 1.0) } set { store("glass2Frost", newValue) } }
+    var glassRim: Double { get { value("glass2Rim", 1.0) } set { store("glass2Rim", newValue) } }
     /// Liquid Glass strength, 0...1 (old).
     var glassIntensity: Double { get { value("glassIntensity", 0.5) } set { store("glassIntensity", newValue) } }
     var notchLyrics: Bool { get { value("notchLyrics", true) } set { store("notchLyrics", newValue) } }

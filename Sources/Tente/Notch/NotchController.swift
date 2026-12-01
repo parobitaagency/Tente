@@ -10,6 +10,49 @@ final class IslandPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// A tiny, practically invisible window over the notch's hot zone. The
+/// window server tells it when the pointer or a file drag arrives, so Tente
+/// sleeps while the mouse moves anywhere else (a global mouse monitor woke
+/// the app on every move and cost ~1 % CPU on its own).
+final class SensorPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+final class SensorView: NSView {
+    var onEnter: (() -> Void)?
+    var onClick: (() -> Void)?
+    var onDrag: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        // Not fully clear: the window server routes events only to pixels
+        // with some alpha. 1 % black over the black notch is invisible.
+        layer?.backgroundColor = NSColor(white: 0, alpha: 0.01).cgColor
+        registerForDraggedTypes([.fileURL])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with event: NSEvent) { onEnter?() }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        onDrag?()
+        return []
+    }
+}
+
 /// Hosting view that takes the first click and turns horizontal two-finger
 /// swipes into page flips.
 final class IslandHostingView<Content: View>: NSHostingView<Content> {
@@ -47,8 +90,13 @@ final class ScreenIsland {
     let model = IslandModel()
     let screen: NSScreen
     private(set) var panel: IslandPanel!
+    private var sensor: SensorPanel!
     private var leaveTask: Task<Void, Never>?
     private var openTask: Task<Void, Never>?
+    private var modelWatch: AnyCancellable?
+
+    /// Pointer arrived over the notch, or a file drag did.
+    var onWake: (() -> Void)?
 
     /// Room for the largest island and its shadow.
     static let panelSize = CGSize(width: 760, height: 340)
@@ -57,11 +105,68 @@ final class ScreenIsland {
         self.screen = screen
         measureNotch()
         buildPanel()
+        buildSensor()
     }
 
     func close() {
+        modelWatch = nil
+        sensor.orderOut(nil)
+        sensor.close()
         panel.orderOut(nil)
         panel.close()
+    }
+
+    private func buildSensor() {
+        let sensor = SensorPanel(contentRect: triggerRect(), styleMask: [.borderless, .nonactivatingPanel],
+                                 backing: .buffered, defer: false)
+        sensor.isFloatingPanel = true
+        sensor.isOpaque = false
+        sensor.backgroundColor = .clear
+        sensor.hasShadow = false
+        sensor.isMovable = false
+        sensor.level = .mainMenu + 2   // under the island, which draws over it
+        sensor.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        sensor.sharingType = .none
+        let view = SensorView(frame: NSRect(origin: .zero, size: sensor.frame.size))
+        view.autoresizingMask = [.width, .height]
+        view.onEnter = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.onWake?()
+                self.pointerMoved(to: NSEvent.mouseLocation, dragging: false)
+            }
+        }
+        view.onClick = { [weak self] in MainActor.assumeIsolated { self?.clicked() } }
+        view.onDrag = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.onWake?()
+                if !self.model.dragActive { self.dragEntered() }
+            }
+        }
+        sensor.contentView = view
+        sensor.orderFrontRegardless()
+        self.sensor = sensor
+        // Follow the island's size (idle notch, compact wings, open body).
+        modelWatch = model.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in MainActor.assumeIsolated { self?.updateSensor() } }
+    }
+
+    func updateSensor() {
+        guard let sensor else { return }
+        if model.fullscreenHidden {
+            if sensor.isVisible { sensor.orderOut(nil) }
+            return
+        }
+        let frame = triggerRect()
+        if sensor.frame != frame { sensor.setFrame(frame, display: false) }
+        if !sensor.isVisible { sensor.orderFrontRegardless() }
+    }
+
+    /// Nothing near the notch: the app may stop listening to the mouse.
+    var isQuiet: Bool {
+        !model.hovering && !model.expanded && !model.dragActive && leaveTask == nil
     }
 
     func measureNotch() {
@@ -211,7 +316,6 @@ final class NotchController {
         Prefs.shared.didChange
             .sink { [weak self] in MainActor.assumeIsolated { self?.prefsChanged() } }
             .store(in: &cancellables)
-        installMonitors()
         lastScreensPref = Prefs.shared.screens + String(Prefs.shared.simulateNotch)
     }
 
@@ -238,11 +342,15 @@ final class NotchController {
     func rebuild() {
         islands.forEach { $0.close() }
         islands = targetScreens().map { ScreenIsland(screen: $0) }
+        for island in islands {
+            island.onWake = { [weak self] in self?.installMonitors() }
+        }
         updateFullscreen()
     }
 
     func showWelcome() {
         islands.first?.showWelcome()
+        installMonitors()
     }
 
     /// Shows the red tuning outline on every island (Settings ▸ General).
@@ -263,7 +371,10 @@ final class NotchController {
         }
     }
 
+    /// Mouse monitors run only while the pointer is at the island (the
+    /// sensor window wakes them); they remove themselves once it is quiet.
     private func installMonitors() {
+        guard monitors.isEmpty else { return }
         let handler: (NSEvent) -> Void = { [weak self] event in
             MainActor.assumeIsolated { self?.handle(event) }
         }
@@ -316,6 +427,12 @@ final class NotchController {
         for island in islands where island.screen.frame.insetBy(dx: -2, dy: -2).contains(point) || island.model.hovering {
             island.pointerMoved(to: point, dragging: dragging)
         }
+        if !dragging, islands.allSatisfy(\.isQuiet) { removeMonitors() }
+    }
+
+    private func removeMonitors() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
     }
 
     /// Hides an island while an app is full screen on its display.
