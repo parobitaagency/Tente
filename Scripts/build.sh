@@ -3,6 +3,15 @@
 # Needs Xcode 26 (or its command line tools) and cmake.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+mkdir -p build
+# On failure, surface the end of the log as a GitHub annotation.
+exec > >(tee build/full.log) 2>&1
+on_error() {
+  local tail_text
+  tail_text=$(grep -v '^::' build/full.log | tail -25 | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+  echo "::error title=build.sh failed at line $1::${tail_text}"
+}
+trap 'on_error $LINENO' ERR
 
 ADAPTER_REPO="https://github.com/ungive/mediaremote-adapter"
 ADAPTER_COMMIT="9e9dcbe4f05e322a35e818c256b3e960c3a74f28"
