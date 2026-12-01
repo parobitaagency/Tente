@@ -54,11 +54,16 @@ struct IslandRootView: View {
         let tinted = mode == .expanded && model.page == .player && prefs.matchSongColor && music.hasAnyTrack && !glass
         return ZStack {
             shape.fill(Color.black).opacity(glass ? 0 : 1)
-            // Apple's Liquid Glass; GlassTuner makes it sample what is really
-            // behind the island and turns the frost down, refraction up.
-            Color.clear
-                .glassEffect(.clear, in: shape)
-                .opacity(glass ? 1 : 0)
+            // Window-server backdrop + Apple's glass filter, like Canopy.
+            // Taller than the island so its top corners sit off screen.
+            if glass {
+                GeometryReader { proxy in
+                    BackdropGlass(settings: GlassSettings.current, cornerRadius: 30)
+                        .frame(width: max(0, proxy.size.width - 2 * IslandModel.flare), height: proxy.size.height + 30)
+                        .offset(x: IslandModel.flare, y: -30)
+                }
+                .transition(.opacity)
+            }
             // Black only right around the notch, fading out quickly, like Canopy.
             LinearGradient(stops: [.init(color: .black, location: 0),
                                    .init(color: .black.opacity(0.8), location: 0.13),

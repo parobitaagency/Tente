@@ -261,7 +261,10 @@ private struct MediaPage: View {
         Card {
             SegmentRow(title: "Player", options: [.init("black", "Black"), .init("glass", "Liquid Glass")], selection: $prefs.playerStyle)
             if prefs.playerStyle == "glass" {
-                SliderRow(title: "Glass Intensity", value: $prefs.glassIntensity, range: 0...1, step: 0.05) { "\(Int($0 * 100))%" }
+                SliderRow(title: "Refraction", value: $prefs.glassRefraction, range: 0...4, step: 0.1) { String(format: "%.1f×", $0) }
+                SliderRow(title: "Rainbow", value: $prefs.glassRainbow, range: 0...6, step: 0.1) { String(format: "%.1f×", $0) }
+                SliderRow(title: "Frost", value: $prefs.glassFrost, range: 0...1.5, step: 0.05) { String(format: "%.2f×", $0) }
+                SliderRow(title: "Rim Light", value: $prefs.glassRim, range: 0...3, step: 0.1) { String(format: "%.1f×", $0) }
             }
             SliderRow(title: "Player Size", value: $prefs.playerScale, range: 0.8...1.3, step: 0.05) { "\(Int($0 * 100))%" }
             SliderRow(title: "Player Width", value: $prefs.playerExtraWidth, range: -40...120, step: 5) {
@@ -271,7 +274,7 @@ private struct MediaPage: View {
             ToggleRow(title: "Visualizer", isOn: $prefs.visualizer)
             ToggleRow(title: "Lyrics", isOn: $prefs.notchLyrics)
         }
-        Footnote("Match Song Color spreads the cover's colours into the black player. Liquid Glass stays clear; Glass Intensity sets how strong the glass is.")
+        Footnote("Match Song Color spreads the cover's colours into the black player. Liquid Glass sees what is really behind it. Each glass slider multiplies Apple's own value (1× = Apple's default).")
         SectionLabel("Behavior")
         Card {
             SegmentRow(title: "Collapse on Pause", options: [.init("instant", "Instantly"), .init("delay", "After Delay"), .init("never", "Never")],
