@@ -41,9 +41,9 @@ final class Prefs: ObservableObject {
     /// Extra width for the open player, in points.
     var playerExtraWidth: Double { get { value("playerExtraWidth", 0.0) } set { store("playerExtraWidth", newValue) } }
     /// Liquid Glass knobs: multipliers on Apple's glass defaults.
-    var glassRefraction: Double { get { value("glassRefraction", 1.6) } set { store("glassRefraction", newValue) } }
-    var glassRainbow: Double { get { value("glassRainbow", 2.0) } set { store("glassRainbow", newValue) } }
-    var glassFrost: Double { get { value("glassFrost", 0.15) } set { store("glassFrost", newValue) } }
+    var glassRefraction: Double { get { value("glassRefraction", 1.5) } set { store("glassRefraction", newValue) } }
+    var glassRainbow: Double { get { value("glassRainbow", 2.5) } set { store("glassRainbow", newValue) } }
+    var glassFrost: Double { get { value("glassFrost", 0.3) } set { store("glassFrost", newValue) } }
     var glassRim: Double { get { value("glassRim", 1.3) } set { store("glassRim", newValue) } }
     /// Liquid Glass strength, 0...1 (old).
     var glassIntensity: Double { get { value("glassIntensity", 0.5) } set { store("glassIntensity", newValue) } }

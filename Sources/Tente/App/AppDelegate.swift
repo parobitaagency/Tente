@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        SystemGlass.capture()
         AudioOutput.shared.start()
         NowPlaying.shared.start()
         Lyrics.shared.start()

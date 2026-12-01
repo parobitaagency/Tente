@@ -18,6 +18,9 @@ final class BackdropGlassNSView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         configure()
+        NotificationCenter.default.addObserver(forName: SystemGlass.didCapture, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.apply(GlassSettings.current) }
+        }
     }
 
     @available(*, unavailable)
@@ -52,29 +55,51 @@ final class BackdropGlassNSView: NSView {
         apply(GlassSettings.current)
     }
 
+    /// Starting values when Apple's could not be read (rough guesses).
+    private static let fallback: [String: Double] = [
+        "inputOuterRefractionAmount": 30, "inputOuterRefractionHeight": 20,
+        "inputInnerRefractionAmount": 10, "inputInnerRefractionHeight": 12,
+        "inputRefractionDistance0": 0, "inputRefractionDistance1": 24, "inputRefractionOpacity": 1,
+        "inputBlurRadius": 3, "inputFaceOpacity": 0.1,
+        "inputAberrationAmount": 0.6, "inputAberrationHeight": 12,
+        "inputKeyFillHighlightAmount": 0.6, "inputKeyFillHighlightHeight": 2,
+        "inputKeyFillHighlightAngle": 2.35, "inputKeyFillHighlightSpread": 1,
+    ]
+
     func apply(_ settings: GlassSettings) {
         guard let layer, let original = glassFilter, let filter = original.copy() as? NSObject else { return }
-        let keys = Self.inputKeys(of: filter)
+        let keys = Set(Self.inputKeys(of: filter))
+        let system = SystemGlass.values
+        // 1. Apple's own values for clear glass (colour matrices included).
+        for (key, value) in system where keys.contains(key) {
+            filter.setValue(value, forKey: key)
+        }
+        // 2. Our knobs, as multipliers on those values.
         for key in keys {
-            guard let number = original.value(forKey: key) as? NSNumber,
-                  CFGetTypeID(number) != CFBooleanGetTypeID() else { continue }
-            let base = number.doubleValue
+            let base: Double
+            if let number = system[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+                base = number.doubleValue
+            } else if system.isEmpty, let guess = Self.fallback[key] {
+                base = guess
+            } else {
+                continue
+            }
             let lower = key.lowercased()
             var value: Double?
-            if lower.contains("blurradius") || key == "inputRadius" {
+            if lower.contains("blurradius") && !lower.contains("shadow") && !lower.contains("bleed") {
                 value = base * settings.frost
             } else if lower.contains("refractionamount") {
-                value = (base == 0 ? 1 : base) * settings.refraction
-            } else if lower.contains("refractionheight") || lower.contains("refractiondistance") {
-                value = (base == 0 ? 1 : base) * (0.6 + 0.4 * settings.refraction)
-            } else if lower.contains("aberrationamount") {
-                value = (base == 0 ? 0.5 : base) * settings.rainbow
-            } else if lower.contains("aberrationheight") {
-                value = (base == 0 ? 1 : base) * max(settings.rainbow, 0.5)
+                value = base * settings.refraction
+            } else if lower.contains("refractionheight") {
+                value = base * (0.5 + 0.5 * settings.refraction)
+            } else if lower.contains("aberrationamount") || lower.contains("aberrationheight") {
+                value = base * settings.rainbow
             } else if lower.contains("keyfillhighlightamount") {
-                value = (base == 0 ? 0.5 : base) * settings.rim
-            } else if lower.contains("faceopacity") || lower.contains("bleedopacity") {
+                value = base * settings.rim
+            } else if lower == "inputfaceopacity" || lower == "inputbleedopacity" || lower.contains("blurfill") {
                 value = base * settings.frost
+            } else if system.isEmpty {
+                value = base
             }
             if let value { filter.setValue(value, forKey: key) }
         }
@@ -145,6 +170,7 @@ struct BackdropGlass: NSViewRepresentable {
 enum GlassDiagnostics {
     private static var written = false
 
+
     static func record(filter: NSObject, layer: CALayer) {
         guard !written else { return }
         written = true
@@ -159,7 +185,20 @@ enum GlassDiagnostics {
             let value = filter.value(forKey: key).map { "\($0)" } ?? "nil"
             lines.append("  \(key) = \(value.replacingOccurrences(of: "\n", with: " "))")
         }
-        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/Tente-glass.txt")
         try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    static var url: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/Tente-glass.txt")
+    }
+
+    /// Adds the values Apple uses for clear glass on this Mac.
+    static func appendSystemValues(_ values: [String: Any]) {
+        var text = (try? String(contentsOf: url, encoding: .utf8)) ?? "Tente glass diagnostics"
+        text += "\n\nsystem clear glass values:\n"
+        for key in values.keys.sorted() {
+            text += "  \(key) = \("\(values[key]!)".replacingOccurrences(of: "\n", with: " "))\n"
+        }
+        try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 }
